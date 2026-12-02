@@ -133,14 +133,13 @@ struct OverlayPanelControllerTests {
     }
 
     @Test
-    func notchedDisplayClosedWidthWrapsPhysicalNotchWithFixedReserve() {
-        // v6 MacBook layout: outer width = 44 + physical notch + 44.
+    func notchedDisplayClosedWidthMatchesPhysicalNotchWithoutMenuBarOverlap() {
         let width = OverlayPanelController.closedPanelWidth(
-            notchWidth: 224,
+            notchWidth: 185,
             isNotchedDisplay: true,
             notchStatus: .closed
         )
-        #expect(width == CGFloat(224 + 88))
+        #expect(width == 185)
     }
 
     @Test
@@ -157,13 +156,54 @@ struct OverlayPanelControllerTests {
     }
 
     @Test
-    func poppingStatusAddsHoverBudget() {
-        let width = OverlayPanelController.closedPanelWidth(
-            notchWidth: 224,
+    func poppingStatusKeepsNotchedWidthLockedWhileExpandingExternalHitArea() {
+        let notchedWidth = OverlayPanelController.closedPanelWidth(
+            notchWidth: 185,
             isNotchedDisplay: true,
             notchStatus: .popping
         )
-        #expect(width == CGFloat(224 + 88 + 18))
+        let externalWidth = OverlayPanelController.closedPanelWidth(
+            notchWidth: 0,
+            isNotchedDisplay: false,
+            notchStatus: .popping
+        )
+        #expect(notchedWidth == 185)
+        #expect(externalWidth == CGFloat(360 + 18))
+    }
+
+    @Test
+    func closedSurfaceRectWithUnderNotchChinExtendsDownwardFromTopEdge() {
+        let notchRect = NSRect(x: 663, y: 950, width: 185, height: 32)
+        let rect = OverlayPanelController.closedSurfaceRect(
+            notchRect: notchRect,
+            closedWidth: 185,
+            closedHeight: 56
+        )
+
+        #expect(rect.minX == 663)
+        #expect(rect.maxY == 982)
+        #expect(rect.minY == 926)
+        #expect(rect.width == 185)
+        #expect(rect.height == 56)
+    }
+
+    @Test
+    func computeNotchSizeFitsBetweenAuxiliaryMenuBarAreas() {
+        let size = NSScreen.computeNotchSize(
+            frameWidth: 1_512,
+            safeAreaInsetsTop: 32,
+            auxiliaryTopLeftWidth: 663,
+            auxiliaryTopRightWidth: 664
+        )
+        #expect(size == CGSize(width: 185, height: 32))
+
+        let fallback = NSScreen.computeNotchSize(
+            frameWidth: 1_512,
+            safeAreaInsetsTop: 32,
+            auxiliaryTopLeftWidth: 0,
+            auxiliaryTopRightWidth: 0
+        )
+        #expect(fallback == CGSize(width: NSScreen.externalDisplayNotchWidth, height: 32))
     }
 
     @Test

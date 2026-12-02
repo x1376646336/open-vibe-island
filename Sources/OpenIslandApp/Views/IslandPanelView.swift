@@ -221,7 +221,7 @@ struct IslandPanelView: View {
                     openedSurfaceContent(width: openedWidth, height: openedHeight)
                         .frame(
                             width: usesOpenedVisualState ? openedWidth : resolvedClosedPill.resolvedWidth,
-                            height: usesOpenedVisualState ? openedHeight : closedNotchHeight,
+                            height: usesOpenedVisualState ? openedHeight : resolvedClosedPill.resolvedHeight,
                             alignment: .top
                         )
                         .clipShape(transitionSurfaceShape)
@@ -236,7 +236,11 @@ struct IslandPanelView: View {
             }
             .frame(maxWidth: .infinity, alignment: .top)
         }
-        .scaleEffect(usesOpenedVisualState ? 1 : (isHovering ? IslandChromeMetrics.closedHoverScale : 1), anchor: .top)
+        .scaleEffect(
+            x: usesOpenedVisualState ? 1 : (isHovering && isExternalDisplayPlacement ? IslandChromeMetrics.closedHoverScale : 1),
+            y: usesOpenedVisualState ? 1 : (isHovering ? IslandChromeMetrics.closedHoverScale : 1),
+            anchor: .top
+        )
         .padding(.horizontal, panelShadowHorizontalInset)
         .padding(.bottom, panelShadowBottomInset)
         .animation(notchTransitionAnimation, value: model.notchStatus)
@@ -293,6 +297,7 @@ struct IslandPanelView: View {
             layout: layout,
             height: closedNotchHeight,
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
+            physicalNotchHeight: layout == .macbook ? closedNotchHeight : 0,
             minWidth: 70,
             background: model.islandBackgroundStyle.color
         )
@@ -301,8 +306,12 @@ struct IslandPanelView: View {
     @ViewBuilder
     private func v6ClosedSurface(_ pill: V6ClosedPill) -> some View {
         pill
-        .scaleEffect(isPopping ? 1.04 : 1, anchor: .top)
-        .animation(popAnimation, value: isPopping)
+            .scaleEffect(
+                x: isPopping && isExternalDisplayPlacement ? 1.04 : 1,
+                y: isPopping ? 1.04 : 1,
+                anchor: .top
+            )
+            .animation(popAnimation, value: isPopping)
     }
 
     // MARK: - Opened surface
@@ -324,11 +333,15 @@ struct IslandPanelView: View {
             }
             .frame(
                 width: usesOpenedVisualState ? openedWidth : closedPill.resolvedWidth,
-                height: usesOpenedVisualState ? openedHeight : closedNotchHeight
+                height: usesOpenedVisualState ? openedHeight : closedPill.resolvedHeight
             )
             .animation(
                 .timingCurve(0.4, 0, 0.2, 1, duration: 0.45),
                 value: closedPill.resolvedWidth
+            )
+            .animation(
+                .timingCurve(0.4, 0, 0.2, 1, duration: 0.45),
+                value: closedPill.resolvedHeight
             )
     }
 
@@ -336,7 +349,7 @@ struct IslandPanelView: View {
         OpenedIslandSurfaceShape(
             topProfile: usesNotchAwareOpenedHeader ? .notch : .topBar,
             topCornerRadius: usesOpenedVisualState ? NotchShape.openedTopRadius : 0,
-            bottomCornerRadius: usesOpenedVisualState ? NotchShape.openedBottomRadius : closedNotchHeight / 2
+            bottomCornerRadius: usesOpenedVisualState ? NotchShape.openedBottomRadius : closedPill.resolvedCornerRadius
         )
     }
 

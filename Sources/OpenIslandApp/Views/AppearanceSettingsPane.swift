@@ -162,17 +162,11 @@ struct AppearanceSettingsPane: View {
     private var previewStage: some View {
         let physicalNotchW: CGFloat = 180
         let pillHeight: CGFloat = 32
+        let stageHeight = previewLayout == .macbook
+            ? pillHeight + V6ClosedPill.macbookActiveChinHeight
+            : pillHeight
 
         return ZStack(alignment: .top) {
-            if previewLayout == .macbook {
-                // Physical hardware notch mock — pinned to the TOP of the
-                // frame, same as the real physical cutout would sit at the
-                // top of the display.
-                V6ClosedPillShape()
-                    .fill(Color.black)
-                    .frame(width: physicalNotchW, height: pillHeight)
-            }
-
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
                 IslandPreviewPill(
                     mode: previewMode,
@@ -180,12 +174,22 @@ struct AppearanceSettingsPane: View {
                     rightSlot: previewRightContent,
                     layout: previewLayout,
                     physicalNotchWidth: physicalNotchW,
+                    physicalNotchHeight: previewLayout == .macbook ? pillHeight : 0,
                     background: editingPreferences.background.color,
                     now: context.date
                 )
             }
+
+            if previewLayout == .macbook {
+                // Physical hardware notch mock — pinned to the TOP of the
+                // frame, same as the real physical cutout would sit at the
+                // top of the display.
+                V6ClosedPillShape(cornerRadius: 10)
+                    .fill(Color.black)
+                    .frame(width: physicalNotchW, height: pillHeight)
+            }
         }
-        .frame(height: pillHeight)
+        .frame(height: stageHeight, alignment: .top)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 

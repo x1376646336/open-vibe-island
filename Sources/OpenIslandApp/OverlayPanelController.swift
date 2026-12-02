@@ -427,14 +427,16 @@ final class OverlayPanelController {
 
     nonisolated static func closedSurfaceRect(
         notchRect: NSRect,
-        closedWidth: CGFloat
+        closedWidth: CGFloat,
+        closedHeight: CGFloat? = nil
     ) -> NSRect {
         let cx = notchRect.midX
+        let resolvedHeight = closedHeight ?? notchRect.height
         return NSRect(
             x: cx - closedWidth / 2,
-            y: notchRect.minY,
+            y: notchRect.maxY - resolvedHeight,
             width: closedWidth,
-            height: notchRect.height
+            height: resolvedHeight
         )
     }
 
@@ -447,8 +449,9 @@ final class OverlayPanelController {
 
     /// Hit-area width of the v6 closed pill.
     ///
-    /// - On a MacBook (physical notch present) the pill is locked to
-    ///   `44 + notchWidth + 44`, per the v6 design spec.
+    /// - On a MacBook (physical notch present) the pill stays strictly within
+    ///   `notchWidth` and extends downward beneath the camera cutout so it
+    ///   never covers adjacent macOS menu bar icons.
     /// - On an external display the width is content-driven; we return a
     ///   generous fixed hit-area so hover / click detection works without
     ///   the controller having to introspect live session state.
@@ -459,7 +462,7 @@ final class OverlayPanelController {
     ) -> CGFloat {
         let popBonus: CGFloat = notchStatus == .popping ? 18 : 0
         if isNotchedDisplay {
-            return notchWidth + 88 + popBonus
+            return max(70, notchWidth)
         }
         return 360 + popBonus
     }
@@ -470,9 +473,18 @@ final class OverlayPanelController {
         }
 
         let closedWidth = closedPanelWidth(for: model, on: screen)
+        let isNotched = screen.safeAreaInsets.top > 0
+        let chinHeight = isNotched
+            ? V6ClosedPill.macbookChinHeight(
+                mode: model.islandClosedMode,
+                rightSlot: model.islandClosedRightSlotContent()
+            )
+            : 0
+        let closedHeight = notchRect.height + chinHeight
         return Self.closedSurfaceRect(
             notchRect: notchRect,
-            closedWidth: closedWidth
+            closedWidth: closedWidth,
+            closedHeight: closedHeight
         )
     }
 
@@ -949,19 +961,36 @@ extension NSScreen {
     static let externalDisplayNotchHeight: CGFloat = 38
 
     var notchSize: CGSize {
-        guard safeAreaInsets.top > 0 else {
+        Self.computeNotchSize(
+            frameWidth: frame.width,
+            safeAreaInsetsTop: safeAreaInsets.top,
+            auxiliaryTopLeftWidth: auxiliaryTopLeftArea?.width ?? 0,
+            auxiliaryTopRightWidth: auxiliaryTopRightArea?.width ?? 0
+        )
+    }
+
+    static func computeNotchSize(
+        frameWidth: CGFloat,
+        safeAreaInsetsTop: CGFloat,
+        auxiliaryTopLeftWidth: CGFloat,
+        auxiliaryTopRightWidth: CGFloat
+    ) -> CGSize {
+        guard safeAreaInsetsTop > 0 else {
             return CGSize(
                 width: Self.externalDisplayNotchWidth,
                 height: Self.externalDisplayNotchHeight
             )
         }
 
-        let notchHeight = safeAreaInsets.top
-        let leftPadding = auxiliaryTopLeftArea?.width ?? 0
-        let rightPadding = auxiliaryTopRightArea?.width ?? 0
-        let notchWidth = frame.width - leftPadding - rightPadding + 4
+        let hasAuxiliaryAreas = auxiliaryTopLeftWidth > 0 || auxiliaryTopRightWidth > 0
+        let rawWidth = hasAuxiliaryAreas
+            ? frameWidth - auxiliaryTopLeftWidth - auxiliaryTopRightWidth
+            : Self.externalDisplayNotchWidth
 
-        return CGSize(width: notchWidth, height: notchHeight)
+        return CGSize(
+            width: max(0, rawWidth),
+            height: safeAreaInsetsTop
+        )
     }
 
     var topStatusBarHeight: CGFloat {

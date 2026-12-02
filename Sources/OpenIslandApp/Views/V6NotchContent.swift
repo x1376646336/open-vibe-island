@@ -209,14 +209,20 @@ struct V6CenterLabelView: View {
 /// Pure view — takes all parameters explicitly so it can be reused for the
 /// live settings preview and the real island.
 struct V6ClosedPill: View {
+    static let macbookIdleChinHeight: CGFloat = 16
+    static let macbookActiveChinHeight: CGFloat = 24
+    static let macbookCornerRadius: CGFloat = 12
+    private static let macbookMinimumWidth: CGFloat = 70
+
     var mode: UnifiedBars.Mode
     var label: String?          // suppressed automatically in MacBook layout
     var rightSlot: IslandRightSlotContent?
     var layout: V6ClosedLayout
     var height: CGFloat = 32
 
-    /// MacBook mode only — width of the physical notch cutout to wrap.
+    /// MacBook mode only — dimensions of the physical notch cutout.
     var physicalNotchWidth: CGFloat = 0
+    var physicalNotchHeight: CGFloat = 0
 
     /// External mode only — minimum pill width (locked). Defaults to the
     /// width that fits just the glyph.
@@ -241,6 +247,25 @@ struct V6ClosedPill: View {
     // label) and the right-slot content so they never touch at small widths.
     private static let innerGap: CGFloat = 6
 
+    /// Exposed height beneath the physical hardware notch on MacBook displays.
+    /// Keeping width locked to `physicalNotchWidth` and expanding downward
+    /// avoids overlapping adjacent macOS menu bar icons.
+    static func macbookChinHeight(
+        mode: UnifiedBars.Mode,
+        rightSlot: IslandRightSlotContent?,
+        label: String? = nil
+    ) -> CGFloat {
+        if mode == .idle && rightSlot == nil && label == nil {
+            return macbookIdleChinHeight
+        }
+        return macbookActiveChinHeight
+    }
+
+    var chinHeight: CGFloat {
+        guard layout == .macbook else { return 0 }
+        return Self.macbookChinHeight(mode: mode, rightSlot: rightSlot, label: label)
+    }
+
     var resolvedWidth: CGFloat {
         switch layout {
         case .external:
@@ -251,7 +276,26 @@ struct V6ClosedPill: View {
             let rightBlock = rightSlot == nil ? 0 : Self.innerGap + rightWidth
             return max(minWidth, pad * 2 + glyphWidth + labelBlock + rightBlock)
         case .macbook:
-            return 44 + physicalNotchWidth + 44
+            return max(Self.macbookMinimumWidth, physicalNotchWidth)
+        }
+    }
+
+    var resolvedHeight: CGFloat {
+        switch layout {
+        case .external:
+            return height
+        case .macbook:
+            let topOccludedHeight = physicalNotchHeight > 0 ? physicalNotchHeight : height
+            return topOccludedHeight + chinHeight
+        }
+    }
+
+    var resolvedCornerRadius: CGFloat {
+        switch layout {
+        case .external:
+            return height / 2
+        case .macbook:
+            return min(Self.macbookCornerRadius, max(8, chinHeight * 0.55))
         }
     }
 
@@ -294,26 +338,50 @@ struct V6ClosedPill: View {
         )
     }
 
-    // MARK: MacBook (outer width locked)
+    // MARK: MacBook (exact physical notch width, chin below camera cutout)
 
     private var macbookBody: some View {
-        return ZStack {
-            V6ClosedPillShape()
+        let topOccludedHeight = physicalNotchHeight > 0 ? physicalNotchHeight : height
+        let currentChinHeight = chinHeight
+        let barSize: CGFloat = currentChinHeight >= Self.macbookActiveChinHeight ? 16 : 12
+        let hasTrailingContent = rightSlot != nil || label != nil
+
+        return ZStack(alignment: .top) {
+            V6ClosedPillShape(cornerRadius: resolvedCornerRadius)
                 .fill(background)
 
-            HStack(spacing: 0) {
-                UnifiedBars(mode: mode, size: 24)
-                    .frame(width: 24, height: 24)
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(height: topOccludedHeight)
 
-                Spacer(minLength: 0)
+                HStack(spacing: 0) {
+                    if !hasTrailingContent {
+                        Spacer(minLength: 0)
+                    }
 
-                if let rightSlot {
-                    V6RightSlotView(content: rightSlot)
+                    UnifiedBars(mode: mode, size: barSize)
+                        .frame(width: barSize, height: barSize)
+
+                    if let label {
+                        V6CenterLabelView(text: label)
+                            .padding(.leading, 6)
+                    }
+
+                    if hasTrailingContent {
+                        Spacer(minLength: Self.innerGap)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+
+                    if let rightSlot {
+                        V6RightSlotView(content: rightSlot)
+                    }
                 }
+                .padding(.horizontal, 12)
+                .frame(height: currentChinHeight)
             }
-            .padding(.horizontal, pad)
         }
-        .frame(width: resolvedWidth, height: height)
+        .frame(width: resolvedWidth, height: resolvedHeight)
     }
 }
 
@@ -344,6 +412,7 @@ struct IslandPreviewPill: View {
     let rightSlot: IslandRightSlotContent?
     let layout: V6ClosedLayout
     let physicalNotchWidth: CGFloat
+    var physicalNotchHeight: CGFloat = 0
     var background: Color = V6Palette.ink
     let now: Date
 
@@ -354,6 +423,7 @@ struct IslandPreviewPill: View {
             rightSlot: rightSlot,
             layout: layout,
             physicalNotchWidth: physicalNotchWidth,
+            physicalNotchHeight: physicalNotchHeight,
             background: background
         )
         .frame(maxWidth: .infinity, alignment: .center)
