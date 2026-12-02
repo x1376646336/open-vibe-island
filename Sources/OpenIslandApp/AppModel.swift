@@ -730,6 +730,24 @@ final class AppModel {
             )
         }
 
+        discovery.onGrokDesktopEvent = { [weak self] event in
+            self?.applyTrackedEvent(
+                event,
+                updateLastActionMessage: false,
+                ingress: .desktopStream
+            )
+        }
+
+        discovery.grokDesktopWatcher.eventHandler = { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.applyTrackedEvent(
+                    event,
+                    updateLastActionMessage: false,
+                    ingress: .desktopStream
+                )
+            }
+        }
+
         discovery.codexRolloutWatcher.eventHandler = { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.applyTrackedEvent(
@@ -774,6 +792,9 @@ final class AppModel {
         }
         monitoring.onCodexAppMaintenanceTick = { [weak self] in
             self?.discovery.maintainCodexAppSessionsIfNeeded()
+        }
+        monitoring.onGrokAppMaintenanceTick = { [weak self] in
+            self?.discovery.maintainGrokAppSessionsIfNeeded()
         }
         refreshOverlayDisplayConfiguration()
         hasFinishedInit = true
@@ -1592,12 +1613,13 @@ final class AppModel {
 
         state.apply(event)
         reconcileIslandSurfaceAfterStateChange()
-        if ingress == .bridge {
+        if ingress == .bridge || ingress == .desktopStream {
             monitoring.markSessionAttached(for: event)
             monitoring.markSessionProcessAlive(for: event)
         }
         synchronizeSelection()
         discovery.refreshCodexRolloutTracking()
+        discovery.refreshGrokDesktopTracking()
         refreshOverlayPlacementIfVisible()
         discovery.scheduleCodexSessionPersistence()
         discovery.scheduleClaudeSessionPersistence()
@@ -1623,6 +1645,7 @@ final class AppModel {
                 case let .piSessionMetadataUpdated(p): return p.sessionID
                 case let .hermesSessionMetadataUpdated(p): return p.sessionID
                 case let .antigravitySessionMetadataUpdated(p): return p.sessionID
+                case let .grokSessionMetadataUpdated(p): return p.sessionID
                 case let .sessionHeartbeat(p): return p.sessionID
                 case let .actionableStateResolved(p): return p.sessionID
                 }
@@ -1926,6 +1949,11 @@ final class AppModel {
                 return "Antigravity is running \(currentTool)."
             }
             return payload.antigravityMetadata.lastAssistantMessage ?? "Antigravity session metadata updated."
+        case let .grokSessionMetadataUpdated(payload):
+            if let currentTool = payload.grokMetadata.currentTool {
+                return "Grok is running \(currentTool)."
+            }
+            return payload.grokMetadata.lastAssistantMessage ?? "Grok session metadata updated."
         case let .sessionHeartbeat(payload):
             return "Heartbeat received for session \(payload.sessionID)."
         case let .actionableStateResolved(payload):

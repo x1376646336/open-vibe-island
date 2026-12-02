@@ -153,6 +153,11 @@ extension AgentSession {
             return branch
         }
 
+        if let branch = grokMetadata?.worktreeBranch?.trimmedForSurface,
+           !branch.isEmpty {
+            return branch
+        }
+
         guard let workingDirectory = jumpTarget?.workingDirectory?.trimmedForSurface,
               !workingDirectory.isEmpty else {
             return nil

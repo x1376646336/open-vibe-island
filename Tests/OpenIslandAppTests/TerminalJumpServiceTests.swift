@@ -530,6 +530,35 @@ struct TerminalJumpServiceTests {
     }
 
     @Test
+    func grokAppJumpActivatesGrokDesktopApp() throws {
+        let openedArguments = OpenedArgumentsBox()
+        let service = TerminalJumpService(
+            applicationResolver: { bundleIdentifier in
+                bundleIdentifier == "com.grokapp.desktop" ? URL(fileURLWithPath: "/Applications/Grok.app") : nil
+            },
+            appRunningChecker: { bundleIdentifier in
+                bundleIdentifier == "com.grokapp.desktop"
+            },
+            openAction: { arguments in
+                openedArguments.values.append(arguments)
+            },
+            appleScriptRunner: { _ in "" }
+        )
+
+        let result = try service.jump(
+            to: JumpTarget(
+                terminalApp: "Grok.app",
+                workspaceName: "tms-demo",
+                paneTitle: "TMS",
+                workingDirectory: "/Users/test/tms-demo"
+            )
+        )
+
+        #expect(result == "Activated Grok.app.")
+        #expect(openedArguments.values == [["-b", "com.grokapp.desktop"]])
+    }
+
+    @Test
     func codexAppJumpOpensSpecificThreadWhenThreadIDProvided() throws {
         let openedArguments = OpenedArgumentsBox()
         let service = TerminalJumpService(

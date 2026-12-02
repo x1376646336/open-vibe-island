@@ -412,6 +412,7 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
     public var piMetadata: PiSessionMetadata?
     public var hermesMetadata: HermesSessionMetadata?
     public var antigravityMetadata: AntigravitySessionMetadata?
+    public var grokMetadata: GrokSessionMetadata?
 
     /// Whether this session originates from a remote (SSH) connection.
     public var isRemote: Bool = false
@@ -426,6 +427,12 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
     /// whether Codex.app is running (`NSRunningApplication`), not by
     /// matching individual CLI subprocess PIDs.
     public var isCodexAppSession: Bool = false
+
+    /// Whether this Grok session originates from the Grok desktop app
+    /// (`/Applications/Grok.app`) rather than the terminal `grok` CLI.
+    /// When `true`, lifecycle comes from Grok.app's local event stream and
+    /// liveness tracks `com.grokapp.desktop`.
+    public var isGrokAppSession: Bool = false
 
     /// Whether the agent session has ended (received `SessionEnd` hook).
     /// Only meaningful for hook-managed sessions.
@@ -469,7 +476,8 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         cursorMetadata: CursorSessionMetadata? = nil,
         piMetadata: PiSessionMetadata? = nil,
         hermesMetadata: HermesSessionMetadata? = nil,
-        antigravityMetadata: AntigravitySessionMetadata? = nil
+        antigravityMetadata: AntigravitySessionMetadata? = nil,
+        grokMetadata: GrokSessionMetadata? = nil
     ) {
         self.id = id
         self.title = title
@@ -491,6 +499,7 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         self.piMetadata = piMetadata
         self.hermesMetadata = hermesMetadata
         self.antigravityMetadata = antigravityMetadata
+        self.grokMetadata = grokMetadata
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -514,6 +523,7 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         case piMetadata
         case hermesMetadata
         case antigravityMetadata
+        case grokMetadata
     }
 
     public init(from decoder: any Decoder) throws {
@@ -538,6 +548,7 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         piMetadata = try container.decodeIfPresent(PiSessionMetadata.self, forKey: .piMetadata)
         hermesMetadata = try container.decodeIfPresent(HermesSessionMetadata.self, forKey: .hermesMetadata)
         antigravityMetadata = try container.decodeIfPresent(AntigravitySessionMetadata.self, forKey: .antigravityMetadata)
+        grokMetadata = try container.decodeIfPresent(GrokSessionMetadata.self, forKey: .grokMetadata)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -562,6 +573,7 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         try container.encodeIfPresent(piMetadata, forKey: .piMetadata)
         try container.encodeIfPresent(hermesMetadata, forKey: .hermesMetadata)
         try container.encodeIfPresent(antigravityMetadata, forKey: .antigravityMetadata)
+        try container.encodeIfPresent(grokMetadata, forKey: .grokMetadata)
     }
 }
 
@@ -592,7 +604,7 @@ public extension AgentSession {
         // except when the thread was archived/ended or the row has gone stale.
         // Checked before isHookManaged because a Codex.app session may also
         // be hook-managed (when both hook and rediscovery converge on it).
-        if isCodexAppSession {
+        if isCodexAppSession || isGrokAppSession {
             if isSessionEnded {
                 return false
             }
@@ -607,7 +619,10 @@ public extension AgentSession {
         if let tool = codexMetadata?.currentTool ?? claudeMetadata?.currentTool ?? openCodeMetadata?.currentTool {
             return tool
         }
-        return cursorMetadata?.currentTool ?? piMetadata?.currentTool ?? antigravityMetadata?.currentTool
+        if let tool = cursorMetadata?.currentTool ?? piMetadata?.currentTool ?? antigravityMetadata?.currentTool {
+            return tool
+        }
+        return grokMetadata?.currentTool
     }
 
     var lastAssistantMessageText: String? {
@@ -617,7 +632,7 @@ public extension AgentSession {
         if let message = openCodeMetadata?.lastAssistantMessage ?? cursorMetadata?.lastAssistantMessage ?? piMetadata?.lastAssistantMessage {
             return message
         }
-        return hermesMetadata?.lastAssistantMessage ?? antigravityMetadata?.lastAssistantMessage
+        return hermesMetadata?.lastAssistantMessage ?? antigravityMetadata?.lastAssistantMessage ?? grokMetadata?.lastAssistantMessage
     }
 
     var completionAssistantMessageText: String? {
@@ -646,7 +661,7 @@ public extension AgentSession {
         if let path = codexMetadata?.transcriptPath ?? claudeMetadata?.transcriptPath ?? geminiMetadata?.transcriptPath {
             return path
         }
-        return piMetadata?.transcriptPath ?? antigravityMetadata?.transcriptPath
+        return piMetadata?.transcriptPath ?? antigravityMetadata?.transcriptPath ?? grokMetadata?.transcriptPath
     }
 
     var latestUserPromptText: String? {
@@ -656,7 +671,7 @@ public extension AgentSession {
         if let prompt = openCodeMetadata?.lastUserPrompt ?? cursorMetadata?.lastUserPrompt ?? piMetadata?.lastUserPrompt {
             return prompt
         }
-        return hermesMetadata?.lastUserPrompt ?? antigravityMetadata?.lastUserPrompt
+        return hermesMetadata?.lastUserPrompt ?? antigravityMetadata?.lastUserPrompt ?? grokMetadata?.lastUserPrompt
     }
 
     var initialUserPromptText: String? {
@@ -666,7 +681,7 @@ public extension AgentSession {
         if let prompt = openCodeMetadata?.initialUserPrompt ?? cursorMetadata?.initialUserPrompt ?? piMetadata?.initialUserPrompt {
             return prompt
         }
-        return hermesMetadata?.initialUserPrompt ?? antigravityMetadata?.initialUserPrompt
+        return hermesMetadata?.initialUserPrompt ?? antigravityMetadata?.initialUserPrompt ?? grokMetadata?.initialUserPrompt
     }
 
     var currentCommandPreviewText: String? {

@@ -424,6 +424,15 @@ Managed status is **healthy only when every event above** is present with an Ope
 - PreToolUse decision format (not used by the managed install yet): `{"decision":"allow"}` / `{"decision":"deny","reason":"..."}`.
 - Sessions also land under `~/.grok/sessions/<url-encoded-cwd>/<session-id>/` for offline discovery (not yet scanned by Open Island).
 
+### Grok.app Desktop Support
+
+`/Applications/Grok.app` (`com.grokapp.desktop`) runs `~/.grok/bin/grok` inside a sealed per-process `GROK_HOME` (`~/Library/Application Support/com.grokapp.grok-app/agent-proc/<uuid>/`) with an empty `hooks/` directory and `--sandbox grok_app_sealed_workspace`, so it does not invoke `~/.grok/hooks/open-island.json`.
+
+Open Island supports `Grok.app` directly via [`GrokDesktopDiscovery`](../Sources/OpenIslandCore/GrokDesktopSessionTracking.swift) and `GrokDesktopWatcher`:
+- Scans `~/Library/Application Support/com.grokapp.grok-app/agent-home/sessions/*/*/` (`summary.json` + `events.jsonl`) and `sessions_index.json` (skipping archived entries).
+- Tails `events.jsonl` incrementally for `turn_started`, `tool_started`/`tool_completed`, unresolved `permission_requested`/`permission_resolved`, and `turn_ended` (`completed`/`cancelled`/`error`), tracking `isGrokAppSession` liveness via `com.grokapp.desktop` running state and a 10-minute completed staleness window.
+- Clicking a `Grok.app` session activates `com.grokapp.desktop` in `TerminalJumpService` (`"Activated Grok.app."`).
+
 ### Install / uninstall
 
 ```bash

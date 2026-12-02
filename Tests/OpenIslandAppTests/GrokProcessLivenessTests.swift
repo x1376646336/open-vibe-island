@@ -139,8 +139,105 @@ struct GrokProcessLivenessTests {
 
         let alive = coordinator.sessionIDsWithAliveProcesses(
             activeProcesses: [],
-            isCodexAppRunning: false
+            isCodexAppRunning: false,
+            isGrokAppRunning: false
         )
         #expect(!alive.contains("grok-uuid-orphan"))
+    }
+
+    @Test
+    func grokAppSessionUsesAppRunningStateAndStalenessRatherThanCLISubprocesses() {
+        let coordinator = ProcessMonitoringCoordinator()
+        var liveGrokApp = AgentSession(
+            id: "grok-app-live",
+            title: "Grok · repo",
+            tool: .grokBuild,
+            phase: .completed,
+            summary: "Done recently",
+            updatedAt: Date.now.addingTimeInterval(-60),
+            jumpTarget: JumpTarget(
+                terminalApp: "Grok.app",
+                workspaceName: "repo",
+                paneTitle: "Recent chat",
+                workingDirectory: "/tmp/repo"
+            )
+        )
+        liveGrokApp.isGrokAppSession = true
+
+        var staleGrokApp = AgentSession(
+            id: "grok-app-stale",
+            title: "Grok · repo",
+            tool: .grokBuild,
+            phase: .completed,
+            summary: "Old done",
+            updatedAt: Date.now.addingTimeInterval(-1_200),
+            jumpTarget: JumpTarget(
+                terminalApp: "Grok.app",
+                workspaceName: "repo",
+                paneTitle: "Old chat",
+                workingDirectory: "/tmp/repo"
+            )
+        )
+        staleGrokApp.isGrokAppSession = true
+
+        var cliSession = AgentSession(
+            id: "grok-cli-1",
+            title: "Grok · cli",
+            tool: .grokBuild,
+            phase: .running,
+            summary: "CLI working",
+            updatedAt: .now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Terminal",
+                workspaceName: "cli",
+                paneTitle: "grok",
+                workingDirectory: "/tmp/cli",
+                terminalTTY: "/dev/ttys012"
+            )
+        )
+        cliSession.isHookManaged = true
+
+        coordinator.stateAccessor = { SessionState(sessions: [liveGrokApp, staleGrokApp, cliSession]) }
+
+        let aliveWhenAppRunning = coordinator.sessionIDsWithAliveProcesses(
+            activeProcesses: [],
+            isCodexAppRunning: false,
+            isGrokAppRunning: true
+        )
+        #expect(aliveWhenAppRunning == ["grok-app-live"])
+
+        let aliveWhenAppClosed = coordinator.sessionIDsWithAliveProcesses(
+            activeProcesses: [],
+            isCodexAppRunning: false,
+            isGrokAppRunning: false
+        )
+        #expect(aliveWhenAppClosed.isEmpty)
+    }
+
+    @Test
+    func grokAppSessionsKeepUniqueAttachmentKeyPerSessionInSameWorkspace() {
+        let coordinator = ProcessMonitoringCoordinator()
+        var first = AgentSession(
+            id: "grok-app-a",
+            title: "Grok · repo",
+            tool: .grokBuild,
+            phase: .running,
+            summary: "Task A",
+            updatedAt: .now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Grok.app",
+                workspaceName: "repo",
+                paneTitle: "Same title",
+                workingDirectory: "/tmp/repo"
+            )
+        )
+        first.isGrokAppSession = true
+
+        var second = first
+        second.id = "grok-app-b"
+
+        #expect(coordinator.liveAttachmentKey(for: first) == "grok.app:session:grok-app-a")
+        #expect(coordinator.liveAttachmentKey(for: second) == "grok.app:session:grok-app-b")
+        #expect(coordinator.liveAttachmentKey(for: first) != coordinator.liveAttachmentKey(for: second))
     }
 }

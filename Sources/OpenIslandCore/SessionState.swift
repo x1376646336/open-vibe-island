@@ -75,14 +75,15 @@ public struct SessionState: Equatable, Sendable {
                 cursorMetadata: payload.cursorMetadata?.isEmpty == true ? nil : payload.cursorMetadata,
                 piMetadata: payload.piMetadata?.isEmpty == true ? nil : payload.piMetadata,
                 hermesMetadata: payload.hermesMetadata?.isEmpty == true ? nil : payload.hermesMetadata,
-                antigravityMetadata: payload.antigravityMetadata?.isEmpty == true ? nil : payload.antigravityMetadata
+                antigravityMetadata: payload.antigravityMetadata?.isEmpty == true ? nil : payload.antigravityMetadata,
+                grokMetadata: payload.grokMetadata?.isEmpty == true ? nil : payload.grokMetadata
             )
             session.isRemote = payload.isRemote
             session.isHookManaged = payload.origin == .live
-            // Codex.app sessions use app-level liveness (NSRunningApplication)
-            // rather than hook-managed processNotSeenCount polling — flag is
-            // derived from jumpTarget.terminalApp via the shared helper.
+            // Codex.app and Grok.app sessions use app-level liveness rather
+            // than hook-managed processNotSeenCount polling.
             Self.refreshCodexAppClassification(for: &session)
+            Self.refreshGrokAppClassification(for: &session)
             session.isSessionEnded = false
             session.isProcessAlive = true
             if payload.tool == .pi || payload.tool == .ohMyPi {
@@ -166,6 +167,7 @@ public struct SessionState: Equatable, Sendable {
             session.jumpTarget = payload.jumpTarget
             session.updatedAt = payload.timestamp
             Self.refreshCodexAppClassification(for: &session)
+            Self.refreshGrokAppClassification(for: &session)
             upsert(session)
 
         case let .sessionMetadataUpdated(payload):
@@ -213,6 +215,15 @@ public struct SessionState: Equatable, Sendable {
             }
 
             session.antigravityMetadata = payload.antigravityMetadata.isEmpty ? nil : payload.antigravityMetadata
+            session.updatedAt = payload.timestamp
+            upsert(session)
+
+        case let .grokSessionMetadataUpdated(payload):
+            guard var session = sessionsByID[payload.sessionID] else {
+                return
+            }
+
+            session.grokMetadata = payload.grokMetadata.isEmpty ? nil : payload.grokMetadata
             session.updatedAt = payload.timestamp
             upsert(session)
 
@@ -366,6 +377,7 @@ public struct SessionState: Equatable, Sendable {
 
             session.jumpTarget = jumpTarget
             Self.refreshCodexAppClassification(for: &session)
+            Self.refreshGrokAppClassification(for: &session)
             upsert(session)
             changed = true
         }
@@ -383,6 +395,13 @@ public struct SessionState: Equatable, Sendable {
         if session.jumpTarget?.terminalApp == "Codex.app" {
             session.isCodexAppSession = true
             // Codex.app sessions use app-level liveness, not hook-managed polling.
+            session.isHookManaged = false
+        }
+    }
+
+    static func refreshGrokAppClassification(for session: inout AgentSession) {
+        if session.jumpTarget?.terminalApp == GrokDesktopDiscovery.desktopTerminalAppName {
+            session.isGrokAppSession = true
             session.isHookManaged = false
         }
     }
@@ -429,10 +448,9 @@ public struct SessionState: Equatable, Sendable {
                 continue
             }
 
-            // Codex.app sessions use app-level liveness (NSRunningApplication)
-            // rather than subprocess matching.  Phase is driven by hooks or
-            // the rollout watcher / app-server notifications.
-            if session.isCodexAppSession {
+            // Codex.app and Grok.app sessions use app-level liveness
+            // (NSRunningApplication) rather than subprocess matching.
+            if session.isCodexAppSession || session.isGrokAppSession {
                 let wasAlive = session.isProcessAlive
                 session.isProcessAlive = aliveSessionIDs.contains(id)
                 if session.isProcessAlive != wasAlive {

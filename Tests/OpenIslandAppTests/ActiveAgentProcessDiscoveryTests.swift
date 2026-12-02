@@ -460,4 +460,39 @@ struct ActiveAgentProcessDiscoveryTests {
         #expect(!aliveIDs.contains("pi-a"))
         #expect(!aliveIDs.contains("omp-b"))
     }
+
+    @Test
+    func grokDiscoveryIgnoresGrokAppSandboxedSubprocesses() {
+        let discovery = ActiveAgentProcessDiscovery { executablePath, arguments in
+            if executablePath == "/bin/ps" {
+                return """
+                  101 1 ttys001 /Users/test/.grok/bin/grok
+                  102 900 ?? /Users/test/.grok/bin/grok --sandbox grok_app_sealed_workspace agent --no-leader stdio
+                  103 900 ttys002 /Users/test/.grok/bin/grok --sandbox grok_app_sealed_workspace agent --no-leader stdio
+                  900 1 ?? /Applications/Grok.app/Contents/MacOS/grok-app
+                """
+            }
+
+            guard executablePath == "/usr/sbin/lsof",
+                  let pid = arguments.dropFirst(2).first else {
+                return nil
+            }
+
+            if pid == "101" {
+                return """
+                fcwd
+                n/tmp/grok-cli
+                """
+            }
+
+            Issue.record("unexpected lsof lookup for pid \(pid)")
+            return nil
+        }
+
+        let snapshots = discovery.discover()
+        #expect(snapshots.count == 1)
+        #expect(snapshots[0].tool == .grokBuild)
+        #expect(snapshots[0].terminalTTY == "/dev/ttys001")
+        #expect(snapshots[0].workingDirectory == "/tmp/grok-cli")
+    }
 }

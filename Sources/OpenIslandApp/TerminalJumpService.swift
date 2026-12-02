@@ -153,6 +153,11 @@ struct TerminalJumpService {
             aliases: ["antigravity", "antigravity.app"]
         ),
         TerminalAppDescriptor(
+            displayName: "Grok.app",
+            bundleIdentifier: "com.grokapp.desktop",
+            aliases: ["grok.app", "grok desktop", "grok"]
+        ),
+        TerminalAppDescriptor(
             displayName: "IntelliJ IDEA",
             bundleIdentifier: "com.jetbrains.intellij",
             aliases: ["intellij", "idea"]
@@ -399,6 +404,11 @@ struct TerminalJumpService {
             case "com.google.antigravity":
                 try openAction(["-b", "com.google.antigravity"])
                 return "Activated Antigravity."
+            case "com.grokapp.desktop":
+                // Grok.app hosts the conversation in-app without a per-session
+                // deep link; bring the desktop app forward, like Claude.app.
+                try openAction(["-b", "com.grokapp.desktop"])
+                return "Activated Grok.app."
             case "com.googlecode.iterm2":
                 if try jumpToITermSession(target) {
                     return "Focused the matching iTerm session."

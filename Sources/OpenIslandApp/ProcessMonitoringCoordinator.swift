@@ -33,6 +33,10 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     var onCodexAppMaintenanceTick: (() -> Void)?
 
+    /// Fires on each monitor tick while Grok.app is running (every ~2s).
+    @ObservationIgnored
+    var onGrokAppMaintenanceTick: (() -> Void)?
+
     @ObservationIgnored
     let activeAgentProcessDiscovery = ActiveAgentProcessDiscovery()
 
@@ -48,12 +52,16 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     private var wasCodexAppRunning = false
 
+    @ObservationIgnored
+    private var wasGrokAppRunning = false
+
     private static let startupPollInterval: TimeInterval = 2
     private static let codexAppRunningProbeInterval: TimeInterval = 2
     private static let activePollInterval: TimeInterval = 60
     private static let idlePollInterval: TimeInterval = 300
     private static let cursorStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let codexAppStalenessTimeout: TimeInterval = 600  // 10 minutes
+    private static let grokAppStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let claudeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let openCodeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let conductorStalenessTimeout: TimeInterval = 600  // 10 minutes
@@ -156,15 +164,20 @@ final class ProcessMonitoringCoordinator {
                         return (s, g, t, j)
                     }.value
                     let isCodexAppRunning = Self.isCodexDesktopAppRunning()
+                    let isGrokAppRunning = Self.isGrokDesktopAppRunning()
                     self.reconcileSessionAttachments(
                         activeProcesses: snapshots,
                         ghosttyAvailability: ghosttyAvail,
                         terminalAvailability: terminalAvail,
                         preResolvedJumpTargets: jumpTargets,
-                        observedCodexAppRunning: isCodexAppRunning
+                        observedCodexAppRunning: isCodexAppRunning,
+                        observedGrokAppRunning: isGrokAppRunning
                     )
                     if isCodexAppRunning {
                         self.onCodexAppMaintenanceTick?()
+                    }
+                    if isGrokAppRunning {
+                        self.onGrokAppMaintenanceTick?()
                     }
 
                     let pollInterval = Self.monitoringPollInterval(
@@ -177,6 +190,10 @@ final class ProcessMonitoringCoordinator {
                     let isCodexAppRunning = self.reconcileCodexAppRunningState()
                     if isCodexAppRunning {
                         self.onCodexAppMaintenanceTick?()
+                    }
+                    let isGrokAppRunning = self.reconcileGrokAppRunningState()
+                    if isGrokAppRunning {
+                        self.onGrokAppMaintenanceTick?()
                     }
                     hadTrackedLiveSessions = hasTrackedLiveSessions
                 }
@@ -202,6 +219,27 @@ final class ProcessMonitoringCoordinator {
         return isCodexAppRunning
     }
 
+    @discardableResult
+    private func reconcileGrokAppRunningState(_ observedGrokAppRunning: Bool? = nil) -> Bool {
+        let isGrokAppRunning = observedGrokAppRunning ?? Self.isGrokDesktopAppRunning()
+        if isGrokAppRunning != wasGrokAppRunning {
+            wasGrokAppRunning = isGrokAppRunning
+            if !isGrokAppRunning && state.sessions.contains(where: { $0.isGrokAppSession && $0.isProcessAlive }) {
+                var local = state
+                let aliveIDs = sessionIDsWithAliveProcesses(
+                    activeProcesses: [],
+                    isCodexAppRunning: wasCodexAppRunning,
+                    isGrokAppRunning: false
+                )
+                if !local.markProcessLiveness(aliveSessionIDs: aliveIDs).isEmpty {
+                    state = local
+                    onSessionsReconciled?()
+                }
+            }
+        }
+        return isGrokAppRunning
+    }
+
     // MARK: - Reconciliation
 
     func reconcileSessionAttachments(
@@ -209,7 +247,8 @@ final class ProcessMonitoringCoordinator {
         ghosttyAvailability: TerminalSessionAttachmentProbe.SnapshotAvailability<TerminalSessionAttachmentProbe.GhosttyTerminalSnapshot>? = nil,
         terminalAvailability: TerminalSessionAttachmentProbe.SnapshotAvailability<TerminalSessionAttachmentProbe.TerminalTabSnapshot>? = nil,
         preResolvedJumpTargets: [String: JumpTarget]? = nil,
-        observedCodexAppRunning: Bool? = nil
+        observedCodexAppRunning: Bool? = nil,
+        observedGrokAppRunning: Bool? = nil
     ) {
         let activeProcesses = activeProcesses ?? activeAgentProcessDiscovery.discover()
 
@@ -244,6 +283,7 @@ final class ProcessMonitoringCoordinator {
         // launch even when no sessions exist yet, so the app-server
         // coordinator can connect and report threads.
         let isCodexAppRunning = reconcileCodexAppRunningState(observedCodexAppRunning)
+        let isGrokAppRunning = reconcileGrokAppRunningState(observedGrokAppRunning)
         let sessions = local.sessions.filter(\.isTrackedLiveSession)
         guard !sessions.isEmpty else {
             // Flush local changes only if something actually changed.
@@ -284,7 +324,8 @@ final class ProcessMonitoringCoordinator {
         // Phase 1: populate isProcessAlive in parallel with existing system.
         let aliveIDs = sessionIDsWithAliveProcesses(
             activeProcesses: activeProcesses,
-            isCodexAppRunning: isCodexAppRunning
+            isCodexAppRunning: isCodexAppRunning,
+            isGrokAppRunning: isGrokAppRunning
         )
         _ = local.markProcessLiveness(
             aliveSessionIDs: aliveIDs,
@@ -391,6 +432,8 @@ final class ProcessMonitoringCoordinator {
             payload.sessionID
         case let .antigravitySessionMetadataUpdated(payload):
             payload.sessionID
+        case let .grokSessionMetadataUpdated(payload):
+            payload.sessionID
         case let .sessionHeartbeat(payload):
             payload.sessionID
         case let .actionableStateResolved(payload):
@@ -408,12 +451,14 @@ final class ProcessMonitoringCoordinator {
         activeProcesses: [ActiveProcessSnapshot],
         isCodexAppRunning: Bool,
         isOpenCodeAppRunning: Bool? = nil,
-        isAntigravityAppRunning: Bool? = nil
+        isAntigravityAppRunning: Bool? = nil,
+        isGrokAppRunning: Bool? = nil
     ) -> Set<String> {
         var aliveIDs: Set<String> = []
         let sessions = state.sessions
         let isOpenCodeAppRunning = isOpenCodeAppRunning ?? Self.isOpenCodeDesktopAppRunning()
         let isAntigravityAppRunning = isAntigravityAppRunning ?? Self.isAntigravityAppRunning()
+        let isGrokAppRunning = isGrokAppRunning ?? Self.isGrokDesktopAppRunning()
 
         // Codex CLI sessions: match by session ID directly.
         let codexProcessIDs = Set(
@@ -563,17 +608,30 @@ final class ProcessMonitoringCoordinator {
             }
         }
 
-        // Grok sessions are hook-managed. Process discovery sees a `grok`
+        // Grok.app desktop sessions: keep alive while Grok.app is running
+        // and within the desktop staleness window (matching Codex.app).
+        for session in sessions where session.isGrokAppSession && !session.isDemoSession {
+            if session.isSessionEnded {
+                continue
+            }
+            let isStale = session.phase == .completed
+                && session.updatedAt.addingTimeInterval(Self.grokAppStalenessTimeout) < Date.now
+            if isGrokAppRunning, !isStale {
+                aliveIDs.insert(session.id)
+            }
+        }
+
+        // Grok CLI sessions are hook-managed. Process discovery sees a `grok`
         // binary but cannot recover Grok's session UUID from ps/lsof.
         // Prefer TTY / CWD matches when unique; otherwise use a conservative
         // fallback (same idea as Kimi): while any Grok process is alive, keep
-        // non-ended Grok sessions in the alive set so the hook-managed
+        // non-ended Grok CLI sessions in the alive set so the hook-managed
         // processNotSeenCount path does not kill them after ~6s.
         // Explicit SessionEnd still wins — ended sessions are skipped here and
         // ignored by SessionState.markProcessLiveness once isSessionEnded.
         let grokProcesses = activeProcesses.filter { $0.tool == .grokBuild }
         let trackedGrokSessions = sessions.filter {
-            $0.tool == .grokBuild && !$0.isDemoSession && !$0.isSessionEnded
+            $0.tool == .grokBuild && !$0.isGrokAppSession && !$0.isDemoSession && !$0.isSessionEnded
         }
         var claimedGrokSessionIDs: Set<String> = []
         var hasUnmatchedGrokProcess = false
@@ -1484,6 +1542,10 @@ final class ProcessMonitoringCoordinator {
             return "codex.app:thread:\(disambiguator.lowercased())"
         }
 
+        if session.isGrokAppSession || terminalApp == GrokDesktopDiscovery.desktopTerminalAppName {
+            return "grok.app:session:\(session.id.lowercased())"
+        }
+
         if let terminalSessionID = jumpTarget.terminalSessionID?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !terminalSessionID.isEmpty {
@@ -1552,6 +1614,12 @@ final class ProcessMonitoringCoordinator {
     static func isAntigravityAppRunning() -> Bool {
         NSWorkspace.shared.runningApplications.contains { app in
             app.bundleIdentifier == "com.google.antigravity"
+        }
+    }
+
+    static func isGrokDesktopAppRunning() -> Bool {
+        NSWorkspace.shared.runningApplications.contains { app in
+            app.bundleIdentifier == "com.grokapp.desktop"
         }
     }
 
@@ -1669,6 +1737,8 @@ final class ProcessMonitoringCoordinator {
             return "Conductor"
         case "antigravity", "antigravity.app":
             return "Antigravity"
+        case "grok.app", "grok desktop", "grok":
+            return "Grok.app"
         default:
             return nil
         }

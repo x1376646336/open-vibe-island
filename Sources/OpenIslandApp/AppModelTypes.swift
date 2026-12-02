@@ -20,6 +20,7 @@ enum NotchOpenReason: Equatable {
 enum TrackedEventIngress {
     case bridge
     case rollout
+    case desktopStream
 }
 
 // MARK: - v6 island preferences

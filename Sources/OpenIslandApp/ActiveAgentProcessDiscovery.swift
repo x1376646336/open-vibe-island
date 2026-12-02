@@ -886,9 +886,12 @@ struct ActiveAgentProcessDiscovery {
 
     /// Matches the Grok Build / Grok CLI entry-point (`grok` under `~/.grok/bin`
     /// or on PATH). Avoids matching incidental paths that merely contain the
-    /// substring "grok".
+    /// substring "grok", and excludes Grok.app's sandboxed child processes.
     private func isGrokProcess(command: String) -> Bool {
         let lowered = command.lowercased()
+        if lowered.contains("grok_app_sealed_workspace") || lowered.contains("com.grokapp.grok-app") {
+            return false
+        }
         guard let firstToken = lowered.split(separator: " ").first.map(String.init) else {
             return false
         }
