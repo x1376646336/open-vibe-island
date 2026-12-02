@@ -30,17 +30,19 @@ enum IslandRightSlotContent: Equatable {
 
 struct V6RightSlotView: View {
     let content: IslandRightSlotContent
+    var compact: Bool = false
 
     var body: some View {
         switch content {
         case .count(let n):
-            Text("×\(n)")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            Text(compact ? "\(n)" : "×\(n)")
+                .font(.system(size: compact ? 11.5 : 11, weight: .semibold, design: .monospaced))
                 .lineLimit(1)
+                .minimumScaleFactor(compact ? 0.75 : 1)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(V6Palette.paper.opacity(0.72))
+                .foregroundStyle(V6Palette.paper.opacity(compact ? 0.92 : 0.72))
         case .agents(let cells):
-            AgentsGridBody(cells: cells)
+            AgentsGridBody(cells: cells, compact: compact)
         }
     }
 
@@ -49,9 +51,17 @@ struct V6RightSlotView: View {
     /// enough room for the `.fixedSize()` content to render on one line,
     /// without HStack compression forcing a wrap.
     static func intrinsicWidth(of content: IslandRightSlotContent) -> CGFloat {
+        intrinsicWidth(of: content, compact: false)
+    }
+
+    static func intrinsicWidth(of content: IslandRightSlotContent, compact: Bool) -> CGFloat {
         switch content {
         case .count(let n):
             let digits = Double(max(1, String(n).count))
+            if compact {
+                // Bare digits at 11.5pt mono ≈ 7.4pt/char.
+                return CGFloat(digits * 7.4)
+            }
             // "×" + digits at 11pt mono ≈ 7.2pt/char.
             return CGFloat(14.4 + max(0.0, digits - 1.0) * 7.2)
         case .agents(let cells):
@@ -59,7 +69,9 @@ struct V6RightSlotView: View {
             guard n > 0 else { return 0 }
             let rows = balancedRows(n)
             let maxRow = rows.max() ?? 0
-            let geom = cellGeometry(rowCount: rows.count)
+            let geom = compact
+                ? compactCellGeometry(rowCount: rows.count, maxRow: maxRow)
+                : cellGeometry(rowCount: rows.count)
             return CGFloat(maxRow) * geom.cell + CGFloat(max(0, maxRow - 1)) * geom.gap
         }
     }
@@ -94,6 +106,18 @@ struct V6RightSlotView: View {
         return (cell: 8, gap: 2, radius: 1.5)
     }
 
+    /// Compact cell geometry sized to fit inside the narrow MacBook notch wing
+    /// without extending below the menu bar or colliding with adjacent icons.
+    static func compactCellGeometry(rowCount: Int, maxRow: Int) -> (cell: CGFloat, gap: CGFloat, radius: CGFloat) {
+        if rowCount >= 3 || maxRow >= 4 {
+            return (cell: 4.5, gap: 1.2, radius: 1.0)
+        }
+        if maxRow == 3 {
+            return (cell: 5.5, gap: 1.5, radius: 1.0)
+        }
+        return (cell: 6.5, gap: 2.0, radius: 1.2)
+    }
+
     static func splitIntoRows(_ cells: [AgentGridCell], rowSizes: [Int]) -> [[AgentGridCell]] {
         var out: [[AgentGridCell]] = []
         var idx = 0
@@ -114,10 +138,14 @@ struct V6RightSlotView: View {
 /// idle = 22% alpha, waiting = opacity 0.35 ↔ 1 breathing pulse.
 private struct AgentsGridBody: View {
     let cells: [AgentGridCell]
+    var compact: Bool = false
 
     var body: some View {
         let rowSizes = V6RightSlotView.balancedRows(cells.count)
-        let geom = V6RightSlotView.cellGeometry(rowCount: rowSizes.count)
+        let maxRow = rowSizes.max() ?? 0
+        let geom = compact
+            ? V6RightSlotView.compactCellGeometry(rowCount: rowSizes.count, maxRow: maxRow)
+            : V6RightSlotView.cellGeometry(rowCount: rowSizes.count)
         let rows = V6RightSlotView.splitIntoRows(cells, rowSizes: rowSizes)
 
         VStack(spacing: geom.gap) {
@@ -209,9 +237,10 @@ struct V6CenterLabelView: View {
 /// Pure view — takes all parameters explicitly so it can be reused for the
 /// live settings preview and the real island.
 struct V6ClosedPill: View {
-    static let macbookIdleChinHeight: CGFloat = 16
-    static let macbookActiveChinHeight: CGFloat = 24
-    static let macbookCornerRadius: CGFloat = 12
+    static let macbookWingWidth: CGFloat = 30
+    static let macbookTopCornerRadius: CGFloat = 5
+    static let macbookBottomCornerRadius: CGFloat = 10
+    static let macbookWingBodyWidth: CGFloat = macbookWingWidth - macbookTopCornerRadius
     private static let macbookMinimumWidth: CGFloat = 70
 
     var mode: UnifiedBars.Mode
@@ -220,9 +249,8 @@ struct V6ClosedPill: View {
     var layout: V6ClosedLayout
     var height: CGFloat = 32
 
-    /// MacBook mode only — dimensions of the physical notch cutout.
+    /// MacBook mode only — width of the physical notch cutout.
     var physicalNotchWidth: CGFloat = 0
-    var physicalNotchHeight: CGFloat = 0
 
     /// External mode only — minimum pill width (locked). Defaults to the
     /// width that fits just the glyph.
@@ -247,25 +275,6 @@ struct V6ClosedPill: View {
     // label) and the right-slot content so they never touch at small widths.
     private static let innerGap: CGFloat = 6
 
-    /// Exposed height beneath the physical hardware notch on MacBook displays.
-    /// Keeping width locked to `physicalNotchWidth` and expanding downward
-    /// avoids overlapping adjacent macOS menu bar icons.
-    static func macbookChinHeight(
-        mode: UnifiedBars.Mode,
-        rightSlot: IslandRightSlotContent?,
-        label: String? = nil
-    ) -> CGFloat {
-        if mode == .idle && rightSlot == nil && label == nil {
-            return macbookIdleChinHeight
-        }
-        return macbookActiveChinHeight
-    }
-
-    var chinHeight: CGFloat {
-        guard layout == .macbook else { return 0 }
-        return Self.macbookChinHeight(mode: mode, rightSlot: rightSlot, label: label)
-    }
-
     var resolvedWidth: CGFloat {
         switch layout {
         case .external:
@@ -276,26 +285,25 @@ struct V6ClosedPill: View {
             let rightBlock = rightSlot == nil ? 0 : Self.innerGap + rightWidth
             return max(minWidth, pad * 2 + glyphWidth + labelBlock + rightBlock)
         case .macbook:
-            return max(Self.macbookMinimumWidth, physicalNotchWidth)
+            return max(Self.macbookMinimumWidth, (Self.macbookWingWidth * 2) + physicalNotchWidth)
         }
     }
 
     var resolvedHeight: CGFloat {
+        height
+    }
+
+    var resolvedTopCornerRadius: CGFloat {
         switch layout {
-        case .external:
-            return height
-        case .macbook:
-            let topOccludedHeight = physicalNotchHeight > 0 ? physicalNotchHeight : height
-            return topOccludedHeight + chinHeight
+        case .external: return 0
+        case .macbook:  return Self.macbookTopCornerRadius
         }
     }
 
     var resolvedCornerRadius: CGFloat {
         switch layout {
-        case .external:
-            return height / 2
-        case .macbook:
-            return min(Self.macbookCornerRadius, max(8, chinHeight * 0.55))
+        case .external: return height / 2
+        case .macbook:  return Self.macbookBottomCornerRadius
         }
     }
 
@@ -338,47 +346,31 @@ struct V6ClosedPill: View {
         )
     }
 
-    // MARK: MacBook (exact physical notch width, chin below camera cutout)
+    // MARK: MacBook (flush with hardware notch height, compact side wings)
 
     private var macbookBody: some View {
-        let topOccludedHeight = physicalNotchHeight > 0 ? physicalNotchHeight : height
-        let currentChinHeight = chinHeight
-        let barSize: CGFloat = currentChinHeight >= Self.macbookActiveChinHeight ? 16 : 12
-        let hasTrailingContent = rightSlot != nil || label != nil
+        let barSize: CGFloat = min(18, max(12, height - 12))
 
-        return ZStack(alignment: .top) {
-            V6ClosedPillShape(cornerRadius: resolvedCornerRadius)
-                .fill(background)
+        return ZStack {
+            NotchShape(
+                topCornerRadius: Self.macbookTopCornerRadius,
+                bottomCornerRadius: Self.macbookBottomCornerRadius
+            )
+            .fill(background)
 
-            VStack(spacing: 0) {
-                Color.clear
-                    .frame(height: topOccludedHeight)
+            HStack(spacing: 0) {
+                UnifiedBars(mode: mode, size: barSize)
+                    .frame(width: barSize, height: barSize)
+                    .frame(width: Self.macbookWingBodyWidth, height: height)
+                    .padding(.leading, Self.macbookTopCornerRadius)
 
-                HStack(spacing: 0) {
-                    if !hasTrailingContent {
-                        Spacer(minLength: 0)
-                    }
+                Spacer(minLength: 0)
 
-                    UnifiedBars(mode: mode, size: barSize)
-                        .frame(width: barSize, height: barSize)
-
-                    if let label {
-                        V6CenterLabelView(text: label)
-                            .padding(.leading, 6)
-                    }
-
-                    if hasTrailingContent {
-                        Spacer(minLength: Self.innerGap)
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-
-                    if let rightSlot {
-                        V6RightSlotView(content: rightSlot)
-                    }
+                if let rightSlot {
+                    V6RightSlotView(content: rightSlot, compact: true)
+                        .frame(width: Self.macbookWingBodyWidth, height: height)
+                        .padding(.trailing, Self.macbookTopCornerRadius)
                 }
-                .padding(.horizontal, 12)
-                .frame(height: currentChinHeight)
             }
         }
         .frame(width: resolvedWidth, height: resolvedHeight)
@@ -412,7 +404,6 @@ struct IslandPreviewPill: View {
     let rightSlot: IslandRightSlotContent?
     let layout: V6ClosedLayout
     let physicalNotchWidth: CGFloat
-    var physicalNotchHeight: CGFloat = 0
     var background: Color = V6Palette.ink
     let now: Date
 
@@ -423,7 +414,6 @@ struct IslandPreviewPill: View {
             rightSlot: rightSlot,
             layout: layout,
             physicalNotchWidth: physicalNotchWidth,
-            physicalNotchHeight: physicalNotchHeight,
             background: background
         )
         .frame(maxWidth: .infinity, alignment: .center)

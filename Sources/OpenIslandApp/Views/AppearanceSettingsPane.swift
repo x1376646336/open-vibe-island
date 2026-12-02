@@ -162,9 +162,6 @@ struct AppearanceSettingsPane: View {
     private var previewStage: some View {
         let physicalNotchW: CGFloat = 180
         let pillHeight: CGFloat = 32
-        let stageHeight = previewLayout == .macbook
-            ? pillHeight + V6ClosedPill.macbookActiveChinHeight
-            : pillHeight
 
         return ZStack(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -174,22 +171,21 @@ struct AppearanceSettingsPane: View {
                     rightSlot: previewRightContent,
                     layout: previewLayout,
                     physicalNotchWidth: physicalNotchW,
-                    physicalNotchHeight: previewLayout == .macbook ? pillHeight : 0,
                     background: editingPreferences.background.color,
                     now: context.date
                 )
             }
 
             if previewLayout == .macbook {
-                // Physical hardware notch mock — pinned to the TOP of the
-                // frame, same as the real physical cutout would sit at the
-                // top of the display.
+                // Physical hardware notch mock — pinned to the center of the
+                // closed bar at exact notch height, leaving both side wings
+                // visibly flanking the camera cutout.
                 V6ClosedPillShape(cornerRadius: 10)
                     .fill(Color.black)
                     .frame(width: physicalNotchW, height: pillHeight)
             }
         }
-        .frame(height: stageHeight, alignment: .top)
+        .frame(height: pillHeight, alignment: .top)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 

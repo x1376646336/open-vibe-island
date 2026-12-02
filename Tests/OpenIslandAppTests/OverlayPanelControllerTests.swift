@@ -133,13 +133,13 @@ struct OverlayPanelControllerTests {
     }
 
     @Test
-    func notchedDisplayClosedWidthMatchesPhysicalNotchWithoutMenuBarOverlap() {
+    func notchedDisplayClosedWidthUsesCompactSideWings() {
         let width = OverlayPanelController.closedPanelWidth(
             notchWidth: 185,
             isNotchedDisplay: true,
             notchStatus: .closed
         )
-        #expect(width == 185)
+        #expect(width == 185 + (V6ClosedPill.macbookWingWidth * 2))
     }
 
     @Test
@@ -167,24 +167,24 @@ struct OverlayPanelControllerTests {
             isNotchedDisplay: false,
             notchStatus: .popping
         )
-        #expect(notchedWidth == 185)
+        #expect(notchedWidth == 185 + (V6ClosedPill.macbookWingWidth * 2))
         #expect(externalWidth == CGFloat(360 + 18))
     }
 
     @Test
-    func closedSurfaceRectWithUnderNotchChinExtendsDownwardFromTopEdge() {
+    func closedSurfaceRectStaysFlushWithNotchHeightOnMacBook() {
         let notchRect = NSRect(x: 663, y: 950, width: 185, height: 32)
+        let closedWidth = 185 + (V6ClosedPill.macbookWingWidth * 2)
         let rect = OverlayPanelController.closedSurfaceRect(
             notchRect: notchRect,
-            closedWidth: 185,
-            closedHeight: 56
+            closedWidth: closedWidth
         )
 
-        #expect(rect.minX == 663)
+        #expect(rect.minX == 663 - V6ClosedPill.macbookWingWidth)
         #expect(rect.maxY == 982)
-        #expect(rect.minY == 926)
-        #expect(rect.width == 185)
-        #expect(rect.height == 56)
+        #expect(rect.minY == 950)
+        #expect(rect.width == closedWidth)
+        #expect(rect.height == 32)
     }
 
     @Test

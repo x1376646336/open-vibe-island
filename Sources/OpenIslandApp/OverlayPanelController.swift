@@ -449,9 +449,10 @@ final class OverlayPanelController {
 
     /// Hit-area width of the v6 closed pill.
     ///
-    /// - On a MacBook (physical notch present) the pill stays strictly within
-    ///   `notchWidth` and extends downward beneath the camera cutout so it
-    ///   never covers adjacent macOS menu bar icons.
+    /// - On a MacBook (physical notch present) the pill stays flush with the
+    ///   physical notch height (`0pt` vertical overhang) and adds compact
+    ///   symmetric side wings (`V6ClosedPill.macbookWingWidth` each side) so
+    ///   status indicators stay clear of right-side menu bar icons.
     /// - On an external display the width is content-driven; we return a
     ///   generous fixed hit-area so hover / click detection works without
     ///   the controller having to introspect live session state.
@@ -462,7 +463,7 @@ final class OverlayPanelController {
     ) -> CGFloat {
         let popBonus: CGFloat = notchStatus == .popping ? 18 : 0
         if isNotchedDisplay {
-            return max(70, notchWidth)
+            return max(70, notchWidth + (V6ClosedPill.macbookWingWidth * 2))
         }
         return 360 + popBonus
     }
@@ -473,18 +474,9 @@ final class OverlayPanelController {
         }
 
         let closedWidth = closedPanelWidth(for: model, on: screen)
-        let isNotched = screen.safeAreaInsets.top > 0
-        let chinHeight = isNotched
-            ? V6ClosedPill.macbookChinHeight(
-                mode: model.islandClosedMode,
-                rightSlot: model.islandClosedRightSlotContent()
-            )
-            : 0
-        let closedHeight = notchRect.height + chinHeight
         return Self.closedSurfaceRect(
             notchRect: notchRect,
-            closedWidth: closedWidth,
-            closedHeight: closedHeight
+            closedWidth: closedWidth
         )
     }
 

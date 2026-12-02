@@ -297,7 +297,6 @@ struct IslandPanelView: View {
             layout: layout,
             height: closedNotchHeight,
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
-            physicalNotchHeight: layout == .macbook ? closedNotchHeight : 0,
             minWidth: 70,
             background: model.islandBackgroundStyle.color
         )
@@ -348,7 +347,7 @@ struct IslandPanelView: View {
     private var transitionSurfaceShape: OpenedIslandSurfaceShape {
         OpenedIslandSurfaceShape(
             topProfile: usesNotchAwareOpenedHeader ? .notch : .topBar,
-            topCornerRadius: usesOpenedVisualState ? NotchShape.openedTopRadius : 0,
+            topCornerRadius: usesOpenedVisualState ? NotchShape.openedTopRadius : closedPill.resolvedTopCornerRadius,
             bottomCornerRadius: usesOpenedVisualState ? NotchShape.openedBottomRadius : closedPill.resolvedCornerRadius
         )
     }
