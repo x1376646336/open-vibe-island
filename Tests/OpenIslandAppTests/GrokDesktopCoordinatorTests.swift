@@ -67,7 +67,7 @@ struct GrokDesktopCoordinatorTests {
     }
 
     @Test
-    func completedGrokAppSessionDoesNotReNotifyAfter10MinuteEvictionAnd3SecondRediscovery() throws {
+    func completedGrokAppSessionStaysListedWhileAppRunningWithoutReNotify() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("grok-coord-\(UUID().uuidString)", isDirectory: true)
         defer { try? fm.removeItem(at: root) }
@@ -117,7 +117,7 @@ struct GrokDesktopCoordinatorTests {
         )
         #expect(harness.events.count == 2)
 
-        // > 10 minutes later, ProcessMonitoringCoordinator evicts the stale completed session.
+        // > 10 minutes later, an open Grok.app chat stays listed and is not re-notified.
         let monitoring = ProcessMonitoringCoordinator()
         monitoring.stateAccessor = { harness.state }
         let aliveIDs = monitoring.sessionIDsWithAliveProcesses(
@@ -125,22 +125,21 @@ struct GrokDesktopCoordinatorTests {
             isCodexAppRunning: false,
             isGrokAppRunning: true
         )
-        #expect(aliveIDs.isEmpty)
+        #expect(aliveIDs == ["sess-1"])
         harness.state.markProcessLiveness(aliveSessionIDs: aliveIDs)
         _ = harness.state.removeInvisibleSessions()
-        #expect(harness.state.sessions.isEmpty)
+        #expect(harness.state.sessions.map(\.id) == ["sess-1"])
 
-        // 3 seconds after eviction, unchanged discovery must NOT resurrect or re-notify Turn 1.
         harness.statusMessages.removeAll()
-        let resultAfterEviction = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: now)
+        let resultAfterWindow = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: now)
         harness.coordinator.applyGrokDesktopDiscovery(
-            resultAfterEviction,
+            resultAfterWindow,
             emitLiveNotifications: true,
             isGrokAppRunningOverride: true,
             now: now,
             coordinatorStartDateOverride: startDate
         )
-        #expect(harness.state.sessions.isEmpty)
+        #expect(harness.state.sessions.map(\.id) == ["sess-1"])
         #expect(harness.events.count == 2)
         #expect(harness.statusMessages.isEmpty)
 

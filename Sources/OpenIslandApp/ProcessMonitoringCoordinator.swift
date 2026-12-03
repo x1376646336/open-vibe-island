@@ -61,6 +61,10 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     var onGrokAppMaintenanceTick: (() -> Void)?
 
+    /// Fires on each monitor tick while Antigravity is running (every ~2s).
+    @ObservationIgnored
+    var onAntigravityAppMaintenanceTick: (() -> Void)?
+
     @ObservationIgnored
     let activeAgentProcessDiscovery = ActiveAgentProcessDiscovery()
 
@@ -89,12 +93,10 @@ final class ProcessMonitoringCoordinator {
     private static let activePollInterval: TimeInterval = 60
     private static let idlePollInterval: TimeInterval = 300
     private static let cursorStalenessTimeout: TimeInterval = 600  // 10 minutes
-    private static let grokAppStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let claudeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let openCodeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let conductorStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let hermesStalenessTimeout: TimeInterval = 600  // 10 minutes
-    private static let antigravityStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let piHeartbeatTimeout: TimeInterval = 45
 
     static func monitoringPollInterval(
@@ -214,6 +216,9 @@ final class ProcessMonitoringCoordinator {
                     if isGrokAppRunning {
                         self.onGrokAppMaintenanceTick?()
                     }
+                    if Self.isAntigravityAppRunning() {
+                        self.onAntigravityAppMaintenanceTick?()
+                    }
 
                     let pollInterval = Self.monitoringPollInterval(
                         isResolvingInitialLiveSessions: self.isResolvingInitialLiveSessions,
@@ -229,6 +234,9 @@ final class ProcessMonitoringCoordinator {
                     let isGrokAppRunning = self.reconcileGrokAppRunningState()
                     if isGrokAppRunning {
                         self.onGrokAppMaintenanceTick?()
+                    }
+                    if Self.isAntigravityAppRunning() {
+                        self.onAntigravityAppMaintenanceTick?()
                     }
                     hadTrackedLiveSessions = hasTrackedLiveSessions
                 }
@@ -668,15 +676,15 @@ final class ProcessMonitoringCoordinator {
             }
         }
 
-        // Grok.app desktop sessions: keep alive while Grok.app is running
-        // and within the desktop staleness window (matching Codex.app).
+        // Grok.app desktop sessions stay listed while Grok.app is running.
+        // Idle age is not a removal signal: discovery keeps finding the same
+        // chats, and a 10-minute cutoff deleted them until the next turn.
+        // Archive sets isSessionEnded; quitting the app drops them.
         for session in sessions where session.isGrokAppSession && !session.isDemoSession {
             if session.isSessionEnded {
                 continue
             }
-            let isStale = session.phase == .completed
-                && session.updatedAt.addingTimeInterval(Self.grokAppStalenessTimeout) < Date.now
-            if isGrokAppRunning, !isStale {
+            if isGrokAppRunning {
                 aliveIDs.insert(session.id)
             }
         }
@@ -826,10 +834,10 @@ final class ProcessMonitoringCoordinator {
         }
 
         // Antigravity sessions: span both `agy` CLI (TTY-attached terminal
-        // sessions) and Antigravity Desktop / IDE (TTY-less Electron sessions).
+        // sessions) and Antigravity Desktop (TTY-less Electron sessions).
         // Antigravity hooks do not emit SessionEnd, so terminal sessions follow
-        // `agy` CLI processes while desktop/IDE sessions follow app liveness
-        // and expire completed turns after a staleness window.
+        // `agy` CLI processes. Desktop sessions stay listed while the app is
+        // running; idle age is not a removal signal.
         let antigravityProcesses = activeProcesses.filter { $0.tool == .antigravity }
         let trackedAntigravitySessions = sessions.filter {
             $0.tool == .antigravity && !$0.isDemoSession && !$0.isSessionEnded
@@ -865,11 +873,7 @@ final class ProcessMonitoringCoordinator {
             for session in trackedAntigravitySessions
             where !claimedAntigravityIDs.contains(session.id)
                 && normalizedTTYForMatching(session.jumpTarget?.terminalTTY) == nil {
-                let isStale = session.phase == .completed
-                    && session.updatedAt.addingTimeInterval(Self.antigravityStalenessTimeout) < Date.now
-                if !isStale {
-                    aliveIDs.insert(session.id)
-                }
+                aliveIDs.insert(session.id)
             }
         }
 

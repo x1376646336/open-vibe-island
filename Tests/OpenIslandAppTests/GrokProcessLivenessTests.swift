@@ -146,7 +146,7 @@ struct GrokProcessLivenessTests {
     }
 
     @Test
-    func grokAppSessionUsesAppRunningStateAndStalenessRatherThanCLISubprocesses() {
+    func grokAppSessionStaysAliveWhileAppRunningRatherThanCLISubprocesses() {
         let coordinator = ProcessMonitoringCoordinator()
         var liveGrokApp = AgentSession(
             id: "grok-app-live",
@@ -204,7 +204,7 @@ struct GrokProcessLivenessTests {
             isCodexAppRunning: false,
             isGrokAppRunning: true
         )
-        #expect(aliveWhenAppRunning == ["grok-app-live"])
+        #expect(aliveWhenAppRunning == ["grok-app-live", "grok-app-stale"])
 
         let aliveWhenAppClosed = coordinator.sessionIDsWithAliveProcesses(
             activeProcesses: [],

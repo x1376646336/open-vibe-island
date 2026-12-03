@@ -805,6 +805,9 @@ final class AppModel {
         monitoring.onGrokAppMaintenanceTick = { [weak self] in
             self?.discovery.maintainGrokAppSessionsIfNeeded()
         }
+        monitoring.onAntigravityAppMaintenanceTick = { [weak self] in
+            self?.discovery.maintainAntigravitySessionsIfNeeded()
+        }
         refreshOverlayDisplayConfiguration()
         hasFinishedInit = true
     }

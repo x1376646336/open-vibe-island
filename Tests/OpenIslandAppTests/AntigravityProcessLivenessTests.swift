@@ -45,7 +45,7 @@ struct AntigravityProcessLivenessTests {
     }
 
     @Test
-    func desktopSessionStaysAliveWhileAppRunningUntilStale() {
+    func desktopSessionStaysAliveWhileAppRunning() {
         let coordinator = ProcessMonitoringCoordinator()
         var state = SessionState()
         let freshDate = Date.now.addingTimeInterval(-30)
@@ -98,7 +98,7 @@ struct AntigravityProcessLivenessTests {
             isAntigravityAppRunning: true
         )
         #expect(aliveWhileRunning.contains("ag-fresh"))
-        #expect(!aliveWhileRunning.contains("ag-stale"))
+        #expect(aliveWhileRunning.contains("ag-stale"))
 
         let aliveWhenQuit = coordinator.sessionIDsWithAliveProcesses(
             activeProcesses: [],
@@ -107,6 +107,42 @@ struct AntigravityProcessLivenessTests {
             isAntigravityAppRunning: false
         )
         #expect(!aliveWhenQuit.contains("ag-fresh"))
+    }
+
+    @Test
+    func discoveryMergesRecentChatsOnlyWhileAppIsRunning() {
+        let coordinator = SessionDiscoveryCoordinator()
+        var state = SessionState()
+        coordinator.stateAccessor = { state }
+        coordinator.stateUpdater = { state = $0 }
+
+        var session = AgentSession(
+            id: "conv-1",
+            title: "Antigravity · repo",
+            tool: .antigravity,
+            origin: .live,
+            phase: .completed,
+            summary: "Idle chat",
+            updatedAt: Date.now.addingTimeInterval(-3_600),
+            jumpTarget: JumpTarget(
+                terminalApp: "Antigravity",
+                workspaceName: "repo",
+                paneTitle: "Antigravity conv-1",
+                workingDirectory: "/tmp/repo"
+            )
+        )
+        session.isHookManaged = true
+        session.isProcessAlive = true
+
+        coordinator.applyAntigravityDiscovery([session], isAntigravityAppRunning: false)
+        #expect(state.sessions.isEmpty)
+
+        coordinator.applyAntigravityDiscovery([session], isAntigravityAppRunning: true)
+        #expect(state.sessions.map(\.id) == ["conv-1"])
+        #expect(state.session(id: "conv-1")?.isVisibleInIsland == true)
+
+        coordinator.applyAntigravityDiscovery([session], isAntigravityAppRunning: true)
+        #expect(state.sessions.map(\.id) == ["conv-1"])
     }
 
     @Test

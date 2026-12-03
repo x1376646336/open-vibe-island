@@ -430,7 +430,7 @@ Managed status is **healthy only when every event above** is present with an Ope
 
 Open Island supports `Grok.app` directly via [`GrokDesktopDiscovery`](../Sources/OpenIslandCore/GrokDesktopSessionTracking.swift) and `GrokDesktopWatcher`:
 - Scans `~/Library/Application Support/com.grokapp.grok-app/agent-home/sessions/*/*/` (`summary.json` + `events.jsonl`) and `sessions_index.json` (skipping archived entries).
-- Tails `events.jsonl` incrementally for `turn_started`, `tool_started`/`tool_completed`, unresolved `permission_requested`/`permission_resolved`, and `turn_ended` (`completed`/`cancelled`/`error`), tracking `isGrokAppSession` liveness via `com.grokapp.desktop` running state and a 10-minute completed staleness window.
+- Tails `events.jsonl` incrementally for `turn_started`, `tool_started`/`tool_completed`, unresolved `permission_requested`/`permission_resolved`, and `turn_ended` (`completed`/`cancelled`/`error`), tracking `isGrokAppSession` liveness via `com.grokapp.desktop`. Open chats stay listed while Grok.app is running; archive and app quit remove them.
 - Clicking a `Grok.app` session activates `com.grokapp.desktop` in `TerminalJumpService` (`"Activated Grok.app."`).
 
 ### Install / uninstall
@@ -557,7 +557,7 @@ Google Antigravity (Antigravity 2.0 Desktop, Antigravity IDE, and `agy` CLI) loa
 ### Lifecycle / liveness notes
 
 - Antigravity hooks run synchronously, so managed entries use a 10 s hook timeout and an 8 s bridge client timeout (fail-open).
-- Antigravity does not emit a `SessionEnd` hook. Terminal `agy` CLI sessions stay alive via process discovery (`agy`), while TTY-less Antigravity Desktop / IDE sessions follow `com.google.antigravity` running state with a 10-minute completed staleness window.
+- Antigravity does not emit a `SessionEnd` hook. Terminal `agy` CLI sessions stay alive via process discovery (`agy`). TTY-less Antigravity Desktop sessions stay listed while `com.google.antigravity` is running. Recent chats are also read from `~/.gemini/antigravity/conversation_summaries.db`, so an already-open conversation appears even when hooks have not fired yet.
 
 ### Install / uninstall
 

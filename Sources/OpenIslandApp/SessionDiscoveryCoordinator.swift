@@ -21,6 +21,7 @@ final class SessionDiscoveryCoordinator {
         var discoveredCodexRecords: [CodexTrackedSessionRecord]
         var discoveredClaudeSessions: [AgentSession]
         var discoveredGrokDesktopResult: GrokDesktopDiscoveryResult
+        var discoveredAntigravitySessions: [AgentSession]
         var hooksBinaryURL: URL?
     }
 
@@ -74,6 +75,9 @@ final class SessionDiscoveryCoordinator {
 
     @ObservationIgnored
     private let grokDesktopDiscovery = GrokDesktopDiscovery()
+
+    @ObservationIgnored
+    private let antigravityConversationDiscovery = AntigravityConversationDiscovery()
 
     @ObservationIgnored
     private var grokWatchTargetsByID: [String: GrokDesktopWatchTarget] = [:]
@@ -144,6 +148,7 @@ final class SessionDiscoveryCoordinator {
         let discoveredCodex = codexRolloutDiscovery.discoverRecentSessions()
         let discoveredClaude = claudeTranscriptDiscovery.discoverRecentSessions()
         let discoveredGrokDesktop = grokDesktopDiscovery.discoverRecentSessions()
+        let discoveredAntigravity = antigravityConversationDiscovery.discoverRecentSessions()
 
         return StartupDiscoveryPayload(
             codexRecords: codexRecords,
@@ -159,6 +164,7 @@ final class SessionDiscoveryCoordinator {
             discoveredCodexRecords: discoveredCodex,
             discoveredClaudeSessions: discoveredClaude,
             discoveredGrokDesktopResult: discoveredGrokDesktop,
+            discoveredAntigravitySessions: discoveredAntigravity,
             hooksBinaryURL: HooksBinaryLocator.locate(
                 executableDirectory: Bundle.main.executableURL?.deletingLastPathComponent()
             )
@@ -239,6 +245,7 @@ final class SessionDiscoveryCoordinator {
 
         // Merge discovered Grok.app sessions.
         applyGrokDesktopDiscovery(payload.discoveredGrokDesktopResult, emitLiveNotifications: false)
+        applyAntigravityDiscovery(payload.discoveredAntigravitySessions)
 
         // Sync rollout and Grok.app tracking with current sessions.
         refreshCodexRolloutTracking()
@@ -493,8 +500,11 @@ final class SessionDiscoveryCoordinator {
     @ObservationIgnored
     private var lastGrokAppMaintenanceDate: Date = .distantPast
 
+    @ObservationIgnored
+    private var lastAntigravityMaintenanceDate: Date = .distantPast
+
     private static let grokDesktopRescanInterval: TimeInterval = 3.0
-    private static let grokDesktopCompletedStalenessTimeout: TimeInterval = 600
+    private static let antigravityRescanInterval: TimeInterval = 3.0
 
     // MARK: - Rollout tracking
 
@@ -652,8 +662,54 @@ final class SessionDiscoveryCoordinator {
         }
     }
 
+    /// Periodic Antigravity maintenance: surface recent desktop chats from the
+    /// local summary database while the app is open. Hooks still own live
+    /// notifications; this scan only merges rows.
+    func maintainAntigravitySessionsIfNeeded() {
+        let now = Date.now
+        guard now.timeIntervalSince(lastAntigravityMaintenanceDate) >= Self.antigravityRescanInterval else {
+            return
+        }
+        lastAntigravityMaintenanceDate = now
+
+        let discovery = antigravityConversationDiscovery
+        Task.detached(priority: .utility) { [weak self] in
+            let sessions = discovery.discoverRecentSessions()
+            await MainActor.run { [weak self] in
+                self?.applyAntigravityDiscovery(sessions)
+            }
+        }
+    }
+
+    func applyAntigravityDiscovery(
+        _ discoveredSessions: [AgentSession],
+        isAntigravityAppRunning: Bool? = nil
+    ) {
+        let isRunning = isAntigravityAppRunning ?? ProcessMonitoringCoordinator.isAntigravityAppRunning()
+        guard isRunning, !discoveredSessions.isEmpty else {
+            return
+        }
+
+        let merged = mergeDiscoveredSessions(discoveredSessions)
+        guard !sessionsHaveSameContent(merged, state.sessions) else {
+            return
+        }
+        let existingIDs = Set(state.sessions.map(\.id))
+        state = SessionState(sessions: merged)
+        let discoveredNewCount = discoveredSessions.filter { !existingIDs.contains($0.id) }.count
+        if discoveredNewCount > 0 {
+            onStatusMessage?("Discovered \(discoveredNewCount) recent Antigravity session(s).")
+        }
+    }
+
+    private func sessionsHaveSameContent(_ lhs: [AgentSession], _ rhs: [AgentSession]) -> Bool {
+        guard lhs.count == rhs.count else { return false }
+        let right = Dictionary(uniqueKeysWithValues: rhs.map { ($0.id, $0) })
+        return lhs.allSatisfy { right[$0.id] == $0 }
+    }
+
     /// Records live `GrokDesktopWatcher` transitions in the persistent discovery ledger so
-    /// 10-minute eviction followed by 3-second rediscovery never re-notifies a finished turn.
+    /// rediscovery never re-notifies a finished turn.
     func noteGrokDesktopTrackedEvent(_ event: AgentEvent) {
         guard !isEmittingGrokDiscoveryNotifications else {
             return
@@ -890,15 +946,15 @@ final class SessionDiscoveryCoordinator {
         trackedSession: AgentSession?,
         isGrokAppRunning: Bool,
         emitLiveNotifications: Bool,
-        now: Date,
+        now _: Date,
         startDate: Date
     ) -> (GrokDiscoveryAction, KnownGrokDesktopState) {
         let isCurrentlyTracked = trackedSession != nil
         let effectivePhase = snapshot?.effectivePhase ?? discovered.phase
-        let isRecentCompletion = effectivePhase == .completed
-            && now.timeIntervalSince(discovered.updatedAt) <= Self.grokDesktopCompletedStalenessTimeout
-        let isLiveOrAttention = effectivePhase == .running || effectivePhase.requiresAttention
-        let shouldSurface = isGrokAppRunning && (isLiveOrAttention || isRecentCompletion)
+        // Grok.app chats stay listed for as long as the app is open, including
+        // idle threads older than 10 minutes. Age is not a removal signal;
+        // archive handling and app quit are. Notifications still require new activity.
+        let shouldSurface = isGrokAppRunning
         discovered.isProcessAlive = shouldSurface
 
         let completedTurnCount = snapshot?.completedTurnCount ?? (effectivePhase == .completed ? 1 : 0)
@@ -947,8 +1003,9 @@ final class SessionDiscoveryCoordinator {
             handledPermissionCount: updatedHandledPermissionCount
         )
 
-        // Never resurrect an evicted (> 10 min stale) or unchanged dismissed session
-        // back into `state.sessions`, and never re-emit notifications for an already-handled turn.
+        // Do not resurrect an unchanged dismissed session, and never re-emit
+        // notifications for an already-handled turn. A first look at an open
+        // Grok.app chat still merges so the island can list it.
         guard isCurrentlyTracked || (shouldSurface && hasNewActivity) else {
             return (.skip, nextState)
         }
