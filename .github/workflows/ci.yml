@@ -41,3 +41,11 @@ jobs:
       # Bundle structure is verified inside package-app.sh itself.
       # No separate verify step needed — the script exits non-zero on
       # missing files.
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: Open-Island
+          path: |
+            output/package/Open Island.zip
+            output/package/Open Island.dmg
+          if-no-files-found: error
