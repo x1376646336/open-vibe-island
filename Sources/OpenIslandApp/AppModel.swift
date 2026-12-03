@@ -1611,6 +1611,9 @@ final class AppModel {
             return
         }
 
+        if ingress == .desktopStream {
+            discovery.noteGrokDesktopTrackedEvent(event)
+        }
         state.apply(event)
         reconcileIslandSurfaceAfterStateChange()
         if ingress == .bridge || ingress == .desktopStream {

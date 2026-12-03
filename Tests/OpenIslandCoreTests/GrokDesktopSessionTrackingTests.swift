@@ -285,4 +285,72 @@ struct GrokDesktopSessionTrackingTests {
         #expect(state.session(id: "grok-app-1")?.isProcessAlive == false)
         #expect(state.session(id: "grok-app-1")?.isVisibleInIsland == false)
     }
+
+    @Test
+    func discoveryCachesUnchangedSessionsAndAdvancesInitialOffsetOnAppend() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("grok-desktop-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let t0 = Date.now.addingTimeInterval(-30)
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        let workspaceDir = root
+            .appendingPathComponent("agent-home/sessions/%2Ftmp%2Fcache-demo", isDirectory: true)
+        let sessionDir = workspaceDir.appendingPathComponent("sess-cache", isDirectory: true)
+        try fm.createDirectory(at: sessionDir, withIntermediateDirectories: true)
+
+        func writeFiles(updatedAt: Date, events: [String], lastTurnSummary: String) throws {
+            let summaryDict: [String: Any] = [
+                "info": ["id": "sess-cache", "cwd": "/tmp/cache-demo"],
+                "generated_title": "Cache demo",
+                "head_branch": "main",
+                "current_model_id": "grok-4.7",
+                "created_at": iso.string(from: t0),
+                "updated_at": iso.string(from: updatedAt),
+                "last_active_at": iso.string(from: updatedAt),
+                "last_turn_summary": lastTurnSummary,
+            ]
+            let summaryURL = sessionDir.appendingPathComponent("summary.json")
+            try JSONSerialization.data(withJSONObject: summaryDict).write(to: summaryURL)
+            try fm.setAttributes([.modificationDate: updatedAt], ofItemAtPath: summaryURL.path)
+
+            let eventsURL = sessionDir.appendingPathComponent("events.jsonl")
+            try (events.joined(separator: "\n") + "\n").write(to: eventsURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: updatedAt], ofItemAtPath: eventsURL.path)
+        }
+
+        let turn1Lines = [
+            #"{"ts":"\#(iso.string(from: t0))","type":"turn_started","session_id":"sess-cache","model_id":"grok-4.7"}"#,
+            #"{"ts":"\#(iso.string(from: t0.addingTimeInterval(2)))","type":"turn_ended","outcome":"completed"}"#,
+        ]
+        try writeFiles(updatedAt: t0, events: turn1Lines, lastTurnSummary: "Turn 1 complete")
+
+        let eventsURL = sessionDir.appendingPathComponent("events.jsonl")
+        let initialByteCount = UInt64(try Data(contentsOf: eventsURL).count)
+
+        let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
+        let first = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: t0)
+        let second = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: t0.addingTimeInterval(3))
+
+        #expect(first == second)
+        #expect(first.snapshotsBySessionID["sess-cache"]?.completedTurnCount == 1)
+        #expect(first.watchTargets.first(where: { $0.sessionID == "sess-cache" })?.initialOffset == initialByteCount)
+
+        let t1 = t0.addingTimeInterval(15)
+        let turn2Lines = turn1Lines + [
+            #"{"ts":"\#(iso.string(from: t1.addingTimeInterval(-2)))","type":"turn_started","session_id":"sess-cache","model_id":"grok-4.7"}"#,
+            #"{"ts":"\#(iso.string(from: t1))","type":"turn_ended","outcome":"completed"}"#,
+        ]
+        try writeFiles(updatedAt: t1, events: turn2Lines, lastTurnSummary: "Turn 2 complete")
+        let updatedByteCount = UInt64(try Data(contentsOf: eventsURL).count)
+
+        let third = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: t1)
+        #expect(third.snapshotsBySessionID["sess-cache"]?.completedTurnCount == 2)
+        #expect(third.sessions.first(where: { $0.id == "sess-cache" })?.summary == "Turn 2 complete")
+        let targetAfterAppend = try #require(third.watchTargets.first(where: { $0.sessionID == "sess-cache" }))
+        #expect(targetAfterAppend.initialOffset == updatedByteCount)
+        #expect(updatedByteCount > initialByteCount)
+    }
 }

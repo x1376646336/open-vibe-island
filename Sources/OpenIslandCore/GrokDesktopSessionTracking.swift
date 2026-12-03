@@ -85,6 +85,7 @@ public struct GrokDesktopWatchTarget: Equatable, Sendable {
     public var workingDirectory: String
     public var workspaceName: String
     public var initialSnapshot: GrokDesktopEventSnapshot
+    public var initialOffset: UInt64?
 
     public init(
         sessionID: String,
@@ -93,7 +94,8 @@ public struct GrokDesktopWatchTarget: Equatable, Sendable {
         workspaceDirectoryPath: String,
         workingDirectory: String,
         workspaceName: String,
-        initialSnapshot: GrokDesktopEventSnapshot = GrokDesktopEventSnapshot()
+        initialSnapshot: GrokDesktopEventSnapshot = GrokDesktopEventSnapshot(),
+        initialOffset: UInt64? = nil
     ) {
         self.sessionID = sessionID
         self.eventsPath = eventsPath
@@ -102,6 +104,7 @@ public struct GrokDesktopWatchTarget: Equatable, Sendable {
         self.workingDirectory = workingDirectory
         self.workspaceName = workspaceName
         self.initialSnapshot = initialSnapshot
+        self.initialOffset = initialOffset
     }
 }
 
@@ -394,6 +397,17 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
     public static let desktopTerminalAppName = "Grok.app"
     public static let defaultOrphanRunningStaleThreshold: TimeInterval = 1_800
 
+    private struct CachedSessionEntry {
+        var summaryMtime: Date?
+        var eventsMtime: Date?
+        var promptHistoryMtime: Date?
+        var indexTitle: String?
+        var indexBranch: String?
+        var session: AgentSession
+        var snapshot: GrokDesktopEventSnapshot
+        var watchTarget: GrokDesktopWatchTarget
+    }
+
     public static var defaultApplicationSupportRootURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/com.grokapp.grok-app", isDirectory: true)
@@ -401,6 +415,8 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
 
     public let applicationSupportRootURL: URL
     private let fileManager: FileManager
+    private let cacheLock = NSLock()
+    private var cachedEntriesByDirPath: [String: CachedSessionEntry] = [:]
 
     public init(
         applicationSupportRootURL: URL = GrokDesktopDiscovery.defaultApplicationSupportRootURL,
@@ -480,6 +496,30 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                     continue
                 }
 
+                let promptHistoryURL = workspaceDir.appendingPathComponent("prompt_history.jsonl")
+                let promptHistoryMtime = modificationDate(of: promptHistoryURL)
+
+                let cachedEntry = cacheLock.withLock { cachedEntriesByDirPath[sessionDir.path] }
+                if let cached = cachedEntry {
+                    if indexData.archivedSessionIDs.contains(cached.session.id) {
+                        continue
+                    }
+                    let cachedIndexEntry = indexData.entriesBySessionID[cached.session.id]
+                    let canReuseCache = cached.summaryMtime == summaryMtime
+                        && cached.eventsMtime == eventsMtime
+                        && cached.promptHistoryMtime == promptHistoryMtime
+                        && cached.indexTitle == cachedIndexEntry?.title
+                        && cached.indexBranch == cachedIndexEntry?.worktreeBranch
+                        && (cached.snapshot.effectivePhase == .completed
+                            || now.timeIntervalSince(cached.session.updatedAt) <= orphanRunningStaleThreshold)
+                    if canReuseCache {
+                        sessions.append(cached.session)
+                        snapshotsByID[cached.session.id] = cached.snapshot
+                        watchTargets.append(cached.watchTarget)
+                        continue
+                    }
+                }
+
                 guard let summary = Self.readSummary(at: summaryURL) else {
                     continue
                 }
@@ -498,8 +538,8 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                 }
 
                 let indexEntry = indexData.entriesBySessionID[sessionID]
-                let eventsLines = Self.readTailLines(at: eventsURL, maxBytes: 128 * 1_024)
-                var snapshot = GrokDesktopEventReducer.snapshot(for: eventsLines)
+                let eventsTail = Self.readTailLinesWithFileSize(at: eventsURL, maxBytes: 128 * 1_024)
+                var snapshot = GrokDesktopEventReducer.snapshot(for: eventsTail.lines)
                 if snapshot.model == nil {
                     snapshot.model = summary.currentModelID
                 }
@@ -516,7 +556,6 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                 let workingDirectory = summary.cwd.isEmpty ? workspaceDir.path : summary.cwd
                 let workspaceName = WorkspaceNameResolver.workspaceName(for: workingDirectory)
                 let chatHistoryURL = sessionDir.appendingPathComponent("chat_history.jsonl")
-                let promptHistoryURL = workspaceDir.appendingPathComponent("prompt_history.jsonl")
                 let prompts = Self.readPrompts(
                     sessionID: sessionID,
                     promptHistoryURL: promptHistoryURL,
@@ -595,19 +634,33 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                 session.isGrokAppSession = true
                 session.isHookManaged = false
 
+                let watchTarget = GrokDesktopWatchTarget(
+                    sessionID: sessionID,
+                    eventsPath: eventsURL.path,
+                    summaryPath: summaryURL.path,
+                    workspaceDirectoryPath: workspaceDir.path,
+                    workingDirectory: workingDirectory,
+                    workspaceName: workspaceName,
+                    initialSnapshot: snapshot,
+                    initialOffset: eventsTail.fileSize
+                )
+
+                cacheLock.withLock {
+                    cachedEntriesByDirPath[sessionDir.path] = CachedSessionEntry(
+                        summaryMtime: summaryMtime,
+                        eventsMtime: eventsMtime,
+                        promptHistoryMtime: promptHistoryMtime,
+                        indexTitle: indexEntry?.title,
+                        indexBranch: indexEntry?.worktreeBranch,
+                        session: session,
+                        snapshot: snapshot,
+                        watchTarget: watchTarget
+                    )
+                }
+
                 sessions.append(session)
                 snapshotsByID[sessionID] = snapshot
-                watchTargets.append(
-                    GrokDesktopWatchTarget(
-                        sessionID: sessionID,
-                        eventsPath: eventsURL.path,
-                        summaryPath: summaryURL.path,
-                        workspaceDirectoryPath: workspaceDir.path,
-                        workingDirectory: workingDirectory,
-                        workspaceName: workspaceName,
-                        initialSnapshot: snapshot
-                    )
-                )
+                watchTargets.append(watchTarget)
             }
         }
 
@@ -734,31 +787,35 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
     }
 
     private static func readTailLines(at url: URL, maxBytes: UInt64) -> [String] {
+        readTailLinesWithFileSize(at: url, maxBytes: maxBytes).lines
+    }
+
+    private static func readTailLinesWithFileSize(at url: URL, maxBytes: UInt64) -> (lines: [String], fileSize: UInt64) {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return []
+            return ([], 0)
         }
         defer { try? handle.close() }
 
         let size = (try? handle.seekToEnd()) ?? 0
-        guard size > 0 else { return [] }
+        guard size > 0 else { return ([], 0) }
 
         let startOffset = size > maxBytes ? size - maxBytes : 0
         do {
             try handle.seek(toOffset: startOffset)
             guard var data = try handle.readToEnd(), !data.isEmpty else {
-                return []
+                return ([], size)
             }
             if startOffset > 0 {
                 if let firstNewline = data.firstIndex(of: UInt8(ascii: "\n")) {
                     data.removeSubrange(...firstNewline)
                 } else {
-                    return []
+                    return ([], size)
                 }
             }
             let text = String(decoding: data, as: UTF8.self)
-            return text.components(separatedBy: .newlines).filter { !$0.isEmpty }
+            return (text.components(separatedBy: .newlines).filter { !$0.isEmpty }, size)
         } catch {
-            return []
+            return ([], size)
         }
     }
 
@@ -959,9 +1016,10 @@ public final class GrokDesktopWatcher: @unchecked Sendable {
         defer { try? handle.close() }
 
         let fileSize = (try? handle.seekToEnd()) ?? 0
+        let initialOffset = target.initialOffset.map { min($0, fileSize) } ?? fileSize
         return Observation(
             target: target,
-            offset: fileSize,
+            offset: initialOffset,
             pendingBuffer: Data(),
             snapshot: target.initialSnapshot
         )

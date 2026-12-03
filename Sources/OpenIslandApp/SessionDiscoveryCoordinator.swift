@@ -78,6 +78,20 @@ final class SessionDiscoveryCoordinator {
     @ObservationIgnored
     private var grokWatchTargetsByID: [String: GrokDesktopWatchTarget] = [:]
 
+    private struct KnownGrokDesktopState: Equatable {
+        var snapshot: GrokDesktopEventSnapshot?
+        var phase: SessionPhase
+        var updatedAt: Date
+        var handledCompletedTurns: Int
+        var handledPermissionCount: Int
+    }
+
+    @ObservationIgnored
+    private var knownGrokDesktopStates: [String: KnownGrokDesktopState] = [:]
+
+    @ObservationIgnored
+    private var isEmittingGrokDiscoveryNotifications = false
+
     @ObservationIgnored
     private let coordinatorStartDate = Date.now
 
@@ -595,6 +609,12 @@ final class SessionDiscoveryCoordinator {
 
     // MARK: - Grok.app desktop tracking
 
+    private enum GrokDiscoveryAction {
+        case skip
+        case merge
+        case notify
+    }
+
     /// Periodic Grok.app maintenance: discover newly opened desktop chats,
     /// retire archived ones, and keep `grokDesktopWatcher` in sync.
     func maintainGrokAppSessionsIfNeeded() {
@@ -613,6 +633,143 @@ final class SessionDiscoveryCoordinator {
         }
     }
 
+    /// Records live `GrokDesktopWatcher` transitions in the persistent discovery ledger so
+    /// 10-minute eviction followed by 3-second rediscovery never re-notifies a finished turn.
+    func noteGrokDesktopTrackedEvent(_ event: AgentEvent) {
+        guard !isEmittingGrokDiscoveryNotifications else {
+            return
+        }
+
+        switch event {
+        case .sessionStarted(let started):
+            if let existing = knownGrokDesktopStates[started.sessionID],
+               started.timestamp <= existing.updatedAt,
+               existing.phase != .running {
+                return
+            }
+            var known = knownGrokDesktopStates[started.sessionID] ?? KnownGrokDesktopState(
+                snapshot: nil,
+                phase: started.initialPhase,
+                updatedAt: started.timestamp,
+                handledCompletedTurns: 0,
+                handledPermissionCount: 0
+            )
+            known.phase = started.initialPhase
+            known.updatedAt = max(known.updatedAt, started.timestamp)
+            if var snapshot = known.snapshot {
+                snapshot.phase = started.initialPhase
+                if started.initialPhase == .running {
+                    snapshot.pendingPermissionCount = 0
+                    snapshot.pendingPermissionTool = nil
+                    snapshot.turnCount = max(snapshot.turnCount, known.handledCompletedTurns + 1)
+                }
+                snapshot.lastActivityAt = max(snapshot.lastActivityAt ?? .distantPast, started.timestamp)
+                known.snapshot = snapshot
+            }
+            knownGrokDesktopStates[started.sessionID] = known
+
+        case .activityUpdated(let updated):
+            var known = knownGrokDesktopStates[updated.sessionID] ?? KnownGrokDesktopState(
+                snapshot: nil,
+                phase: updated.phase,
+                updatedAt: updated.timestamp,
+                handledCompletedTurns: 0,
+                handledPermissionCount: 0
+            )
+            known.phase = updated.phase
+            known.updatedAt = max(known.updatedAt, updated.timestamp)
+            if var snapshot = known.snapshot {
+                snapshot.phase = updated.phase
+                if updated.phase == .running {
+                    snapshot.turnCount = max(snapshot.turnCount, known.handledCompletedTurns + 1)
+                }
+                snapshot.lastActivityAt = max(snapshot.lastActivityAt ?? .distantPast, updated.timestamp)
+                known.snapshot = snapshot
+            }
+            knownGrokDesktopStates[updated.sessionID] = known
+
+        case .permissionRequested(let requested):
+            var known = knownGrokDesktopStates[requested.sessionID] ?? KnownGrokDesktopState(
+                snapshot: nil,
+                phase: .waitingForApproval,
+                updatedAt: requested.timestamp,
+                handledCompletedTurns: 0,
+                handledPermissionCount: 0
+            )
+            known.phase = .waitingForApproval
+            known.updatedAt = max(known.updatedAt, requested.timestamp)
+            known.handledPermissionCount = max(
+                known.handledPermissionCount + 1,
+                known.snapshot?.pendingPermissionCount ?? 0
+            )
+            if var snapshot = known.snapshot {
+                snapshot.phase = .waitingForApproval
+                snapshot.pendingPermissionCount = max(snapshot.pendingPermissionCount, known.handledPermissionCount)
+                snapshot.lastActivityAt = max(snapshot.lastActivityAt ?? .distantPast, requested.timestamp)
+                known.snapshot = snapshot
+            }
+            knownGrokDesktopStates[requested.sessionID] = known
+
+        case .sessionCompleted(let completed):
+            var known = knownGrokDesktopStates[completed.sessionID] ?? KnownGrokDesktopState(
+                snapshot: nil,
+                phase: .completed,
+                updatedAt: completed.timestamp,
+                handledCompletedTurns: 0,
+                handledPermissionCount: 0
+            )
+            let isDuplicateCompletion = known.phase == .completed
+                && completed.timestamp <= known.updatedAt.addingTimeInterval(1.0)
+            if isDuplicateCompletion {
+                known.handledCompletedTurns = max(
+                    known.handledCompletedTurns,
+                    known.snapshot?.completedTurnCount ?? 1,
+                    1
+                )
+            } else {
+                known.handledCompletedTurns = max(
+                    known.handledCompletedTurns + 1,
+                    known.snapshot?.completedTurnCount ?? 0
+                )
+            }
+            known.phase = .completed
+            known.updatedAt = max(known.updatedAt, completed.timestamp)
+            if var snapshot = known.snapshot {
+                snapshot.phase = .completed
+                snapshot.currentTool = nil
+                snapshot.pendingPermissionCount = 0
+                snapshot.pendingPermissionTool = nil
+                snapshot.completedTurnCount = max(snapshot.completedTurnCount, known.handledCompletedTurns)
+                snapshot.turnCount = max(snapshot.turnCount, snapshot.completedTurnCount)
+                snapshot.lastActivityAt = max(snapshot.lastActivityAt ?? .distantPast, completed.timestamp)
+                known.snapshot = snapshot
+            }
+            knownGrokDesktopStates[completed.sessionID] = known
+
+        case .actionableStateResolved(let resolved):
+            var known = knownGrokDesktopStates[resolved.sessionID] ?? KnownGrokDesktopState(
+                snapshot: nil,
+                phase: .running,
+                updatedAt: resolved.timestamp,
+                handledCompletedTurns: 0,
+                handledPermissionCount: 0
+            )
+            known.phase = .running
+            known.updatedAt = max(known.updatedAt, resolved.timestamp)
+            if var snapshot = known.snapshot {
+                snapshot.phase = .running
+                snapshot.pendingPermissionCount = 0
+                snapshot.pendingPermissionTool = nil
+                snapshot.lastActivityAt = max(snapshot.lastActivityAt ?? .distantPast, resolved.timestamp)
+                known.snapshot = snapshot
+            }
+            knownGrokDesktopStates[resolved.sessionID] = known
+
+        default:
+            break
+        }
+    }
+
     func refreshGrokDesktopTracking() {
         let targets = state.sessions.compactMap { session -> GrokDesktopWatchTarget? in
             guard session.isGrokAppSession,
@@ -625,9 +782,12 @@ final class SessionDiscoveryCoordinator {
         grokDesktopWatcher.sync(targets: targets)
     }
 
-    private func applyGrokDesktopDiscovery(
+    func applyGrokDesktopDiscovery(
         _ result: GrokDesktopDiscoveryResult,
-        emitLiveNotifications: Bool
+        emitLiveNotifications: Bool,
+        isGrokAppRunningOverride: Bool? = nil,
+        now: Date = .now,
+        coordinatorStartDateOverride: Date? = nil
     ) {
         if !result.archivedSessionIDs.isEmpty {
             for event in GrokDesktopSessionReconciler.reconciliationEvents(
@@ -646,27 +806,36 @@ final class SessionDiscoveryCoordinator {
             return
         }
 
-        let isGrokAppRunning = ProcessMonitoringCoordinator.isGrokDesktopAppRunning()
+        let isGrokAppRunning = isGrokAppRunningOverride ?? ProcessMonitoringCoordinator.isGrokDesktopAppRunning()
         let existingIDs = Set(state.sessions.map(\.id))
-        let now = Date.now
+        let startDate = coordinatorStartDateOverride ?? coordinatorStartDate
 
         var sessionsToMerge: [AgentSession] = []
         var fastNewSessionsToNotify: [AgentSession] = []
 
         for var discovered in result.sessions {
-            let isRecentCompletion = discovered.phase == .completed
-                && now.timeIntervalSince(discovered.updatedAt) <= Self.grokDesktopCompletedStalenessTimeout
-            let isLiveOrAttention = discovered.phase == .running || discovered.phase.requiresAttention
-            discovered.isProcessAlive = isGrokAppRunning && (isLiveOrAttention || isRecentCompletion)
+            let snapshot = result.snapshotsBySessionID[discovered.id]
+            let previous = knownGrokDesktopStates[discovered.id]
+            let isCurrentlyTracked = existingIDs.contains(discovered.id)
 
-            let isBrandNewRecentSession = emitLiveNotifications
-                && !existingIDs.contains(discovered.id)
-                && discovered.updatedAt >= coordinatorStartDate.addingTimeInterval(-5)
-                && (discovered.phase == .completed || discovered.phase == .waitingForApproval)
+            let (action, updatedState) = evaluateGrokDiscoveryAction(
+                for: &discovered,
+                snapshot: snapshot,
+                previous: previous,
+                isCurrentlyTracked: isCurrentlyTracked,
+                isGrokAppRunning: isGrokAppRunning,
+                emitLiveNotifications: emitLiveNotifications,
+                now: now,
+                startDate: startDate
+            )
+            knownGrokDesktopStates[discovered.id] = updatedState
 
-            if isBrandNewRecentSession {
+            switch action {
+            case .skip:
+                continue
+            case .notify:
                 fastNewSessionsToNotify.append(discovered)
-            } else {
+            case .merge:
                 sessionsToMerge.append(discovered)
             }
         }
@@ -678,50 +847,188 @@ final class SessionDiscoveryCoordinator {
             }
         }
 
-        for session in fastNewSessionsToNotify {
-            let startEvent = AgentEvent.sessionStarted(
-                SessionStarted(
-                    sessionID: session.id,
-                    title: session.title,
-                    tool: session.tool,
-                    origin: session.origin ?? .live,
-                    initialPhase: .running,
-                    summary: "Grok is working in \(session.jumpTarget?.workspaceName ?? "Workspace").",
-                    timestamp: session.firstSeenAt,
-                    jumpTarget: session.jumpTarget,
-                    grokMetadata: session.grokMetadata
-                )
-            )
-            onGrokDesktopEvent?(startEvent)
-
-            if session.phase == .waitingForApproval, let request = session.permissionRequest {
-                onGrokDesktopEvent?(
-                    .permissionRequested(
-                        PermissionRequested(
-                            sessionID: session.id,
-                            request: request,
-                            timestamp: session.updatedAt
-                        )
-                    )
-                )
-            } else if session.phase == .completed {
-                onGrokDesktopEvent?(
-                    .sessionCompleted(
-                        SessionCompleted(
-                            sessionID: session.id,
-                            summary: session.summary,
-                            timestamp: session.updatedAt
-                        )
-                    )
-                )
+        if !fastNewSessionsToNotify.isEmpty {
+            isEmittingGrokDiscoveryNotifications = true
+            defer { isEmittingGrokDiscoveryNotifications = false }
+            for session in fastNewSessionsToNotify {
+                emitGrokDiscoveryNotifications(for: session)
             }
         }
 
         refreshGrokDesktopTracking()
 
-        let discoveredNewCount = result.sessions.count { !existingIDs.contains($0.id) }
+        let discoveredNewCount = sessionsToMerge.count { !existingIDs.contains($0.id) } + fastNewSessionsToNotify.count
         if discoveredNewCount > 0 {
             onStatusMessage?("Discovered \(discoveredNewCount) recent Grok.app session(s).")
+        }
+    }
+
+    private func evaluateGrokDiscoveryAction(
+        for discovered: inout AgentSession,
+        snapshot: GrokDesktopEventSnapshot?,
+        previous: KnownGrokDesktopState?,
+        isCurrentlyTracked: Bool,
+        isGrokAppRunning: Bool,
+        emitLiveNotifications: Bool,
+        now: Date,
+        startDate: Date
+    ) -> (GrokDiscoveryAction, KnownGrokDesktopState) {
+        let effectivePhase = snapshot?.effectivePhase ?? discovered.phase
+        let isRecentCompletion = effectivePhase == .completed
+            && now.timeIntervalSince(discovered.updatedAt) <= Self.grokDesktopCompletedStalenessTimeout
+        let isLiveOrAttention = effectivePhase == .running || effectivePhase.requiresAttention
+        let shouldSurface = isGrokAppRunning && (isLiveOrAttention || isRecentCompletion)
+        discovered.isProcessAlive = shouldSurface
+
+        let completedTurnCount = snapshot?.completedTurnCount ?? (effectivePhase == .completed ? 1 : 0)
+        let pendingPermissionCount = snapshot?.pendingPermissionCount
+            ?? (effectivePhase == .waitingForApproval ? 1 : 0)
+        let hasNewActivity = grokSessionHasNewActivity(
+            effectivePhase: effectivePhase,
+            discoveredUpdatedAt: discovered.updatedAt,
+            snapshot: snapshot,
+            completedTurnCount: completedTurnCount,
+            pendingPermissionCount: pendingPermissionCount,
+            previous: previous
+        )
+
+        let updatedHandledCompletedTurns: Int
+        if effectivePhase == .completed {
+            updatedHandledCompletedTurns = max(
+                previous?.handledCompletedTurns ?? 0,
+                max(1, completedTurnCount)
+            )
+        } else {
+            updatedHandledCompletedTurns = max(
+                previous?.handledCompletedTurns ?? 0,
+                snapshot?.completedTurnCount ?? 0
+            )
+        }
+
+        let updatedHandledPermissionCount: Int
+        if effectivePhase == .waitingForApproval {
+            updatedHandledPermissionCount = max(
+                previous?.handledPermissionCount ?? 0,
+                max(1, pendingPermissionCount)
+            )
+        } else {
+            updatedHandledPermissionCount = max(
+                previous?.handledPermissionCount ?? 0,
+                pendingPermissionCount
+            )
+        }
+
+        let nextState = KnownGrokDesktopState(
+            snapshot: snapshot ?? previous?.snapshot,
+            phase: effectivePhase,
+            updatedAt: max(previous?.updatedAt ?? .distantPast, discovered.updatedAt),
+            handledCompletedTurns: updatedHandledCompletedTurns,
+            handledPermissionCount: updatedHandledPermissionCount
+        )
+
+        // Never resurrect an evicted (> 10 min stale) or unchanged dismissed session
+        // back into `state.sessions`, and never re-emit notifications for an already-handled turn.
+        guard isCurrentlyTracked || (shouldSurface && hasNewActivity) else {
+            return (.skip, nextState)
+        }
+
+        let canNotifyNow = emitLiveNotifications && !isCurrentlyTracked && shouldSurface && hasNewActivity
+        let shouldNotifyCompleted: Bool
+        if canNotifyNow && effectivePhase == .completed {
+            if let previous {
+                shouldNotifyCompleted = completedTurnCount > previous.handledCompletedTurns
+                    || (previous.phase != .completed && discovered.updatedAt >= startDate.addingTimeInterval(-5))
+            } else {
+                shouldNotifyCompleted = discovered.updatedAt >= startDate.addingTimeInterval(-5)
+            }
+        } else {
+            shouldNotifyCompleted = false
+        }
+
+        let shouldNotifyApproval: Bool
+        if canNotifyNow && effectivePhase == .waitingForApproval {
+            if let previous {
+                shouldNotifyApproval = pendingPermissionCount > previous.handledPermissionCount
+                    || previous.phase != .waitingForApproval
+            } else {
+                shouldNotifyApproval = discovered.updatedAt >= startDate.addingTimeInterval(-5)
+            }
+        } else {
+            shouldNotifyApproval = false
+        }
+
+        if shouldNotifyCompleted || shouldNotifyApproval {
+            return (.notify, nextState)
+        }
+        return (.merge, nextState)
+    }
+
+    private func grokSessionHasNewActivity(
+        effectivePhase: SessionPhase,
+        discoveredUpdatedAt: Date,
+        snapshot: GrokDesktopEventSnapshot?,
+        completedTurnCount: Int,
+        pendingPermissionCount: Int,
+        previous: KnownGrokDesktopState?
+    ) -> Bool {
+        guard let previous else {
+            return true
+        }
+        if effectivePhase != previous.phase
+            || pendingPermissionCount > previous.handledPermissionCount
+            || completedTurnCount > previous.handledCompletedTurns {
+            return true
+        }
+        if let prevSnapshot = previous.snapshot, let snapshot {
+            if snapshot.turnCount > prevSnapshot.turnCount {
+                return true
+            }
+            if effectivePhase == .running && snapshot.currentTool != prevSnapshot.currentTool {
+                return true
+            }
+            return false
+        }
+        // Previous state came only from the watcher stream before any discovery snapshot;
+        // ignore static Turn 1 timestamps once that completion is already handled.
+        return effectivePhase != .completed && discoveredUpdatedAt > previous.updatedAt.addingTimeInterval(0.5)
+    }
+
+    private func emitGrokDiscoveryNotifications(for session: AgentSession) {
+        let startEvent = AgentEvent.sessionStarted(
+            SessionStarted(
+                sessionID: session.id,
+                title: session.title,
+                tool: session.tool,
+                origin: session.origin ?? .live,
+                initialPhase: .running,
+                summary: "Grok is working in \(session.jumpTarget?.workspaceName ?? "Workspace").",
+                timestamp: session.firstSeenAt,
+                jumpTarget: session.jumpTarget,
+                grokMetadata: session.grokMetadata
+            )
+        )
+        onGrokDesktopEvent?(startEvent)
+
+        if session.phase == .waitingForApproval, let request = session.permissionRequest {
+            onGrokDesktopEvent?(
+                .permissionRequested(
+                    PermissionRequested(
+                        sessionID: session.id,
+                        request: request,
+                        timestamp: session.updatedAt
+                    )
+                )
+            )
+        } else if session.phase == .completed {
+            onGrokDesktopEvent?(
+                .sessionCompleted(
+                    SessionCompleted(
+                        sessionID: session.id,
+                        summary: session.summary,
+                        timestamp: session.updatedAt
+                    )
+                )
+            )
         }
     }
 
