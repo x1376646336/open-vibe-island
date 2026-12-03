@@ -576,8 +576,9 @@ public extension AgentSession {
     var isVisibleInIsland: Bool {
         if isDemoSession { return true }
         if phase.requiresAttention { return true }
-        // Codex.app sessions stay visible while the desktop app is running,
-        // except when the thread was archived/ended or the row has gone stale.
+        // Codex.app sessions stay visible while the desktop app is running.
+        // Archive and thread-close end the row. Idle age must not hide it,
+        // or rollout rediscovery puts the same thread back and the list flashes.
         // Checked before isHookManaged because a Codex.app session may also
         // be hook-managed (when both hook and rediscovery converge on it).
         if isCodexAppSession {

@@ -281,8 +281,8 @@ final class SessionDiscoveryCoordinator {
         // app-level check instead of subprocess polling.
         merged.isCodexAppSession = existing.isCodexAppSession || discovered.isCodexAppSession
         // Preserve the monitor's liveness decision. Re-reading an unchanged
-        // rollout must not revive a completed, expired desktop thread.
-        // Fresh activity is picked up by the next monitoring pass.
+        // rollout must not override a confirmed app quit or an ended thread.
+        // The next monitoring pass applies app-level liveness.
 
         return merged
     }

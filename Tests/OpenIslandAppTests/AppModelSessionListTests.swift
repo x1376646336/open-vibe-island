@@ -1112,7 +1112,9 @@ struct AppModelSessionListTests {
         let aliveIDs = model.monitoring.sessionIDsWithAliveProcesses(
             activeProcesses: [], isCodexAppRunning: true
         )
-        #expect(aliveIDs.contains(expired.id) == hasNewActivity)
+        // An open Codex.app thread stays listed after the turn goes idle.
+        // Age alone must not drop it, or rediscovery flashes the row back in.
+        #expect(aliveIDs.contains(expired.id))
     }
 
     @Test(arguments: [false, true])

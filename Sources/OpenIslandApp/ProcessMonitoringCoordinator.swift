@@ -58,12 +58,16 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     private var wasCodexAppRunning = false
 
+    @ObservationIgnored
+    private var codexAppRunningConfirmation = DesktopAppRunningConfirmation()
+
     private static let startupPollInterval: TimeInterval = 2
     private static let codexAppRunningProbeInterval: TimeInterval = 2
+    /// One empty `runningApplications` snapshot must not clear every Codex.app row.
+    private static let codexAppQuitGrace: TimeInterval = 4
     private static let activePollInterval: TimeInterval = 60
     private static let idlePollInterval: TimeInterval = 300
     private static let cursorStalenessTimeout: TimeInterval = 600  // 10 minutes
-    private static let codexAppStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let claudeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let openCodeDesktopStalenessTimeout: TimeInterval = 600  // 10 minutes
     private static let conductorStalenessTimeout: TimeInterval = 600  // 10 minutes
@@ -202,8 +206,16 @@ final class ProcessMonitoringCoordinator {
     }
 
     @discardableResult
-    private func reconcileCodexAppRunningState(_ observedCodexAppRunning: Bool? = nil) -> Bool {
-        let isCodexAppRunning = observedCodexAppRunning ?? Self.isCodexDesktopAppRunning()
+    private func reconcileCodexAppRunningState(
+        _ observedCodexAppRunning: Bool? = nil,
+        now: Date = .now
+    ) -> Bool {
+        let observed = observedCodexAppRunning ?? Self.isCodexDesktopAppRunning()
+        let isCodexAppRunning = codexAppRunningConfirmation.observe(
+            isRunning: observed,
+            now: now,
+            quitGrace: Self.codexAppQuitGrace
+        )
         if isCodexAppRunning != wasCodexAppRunning {
             wasCodexAppRunning = isCodexAppRunning
             onCodexAppRunningChanged?(isCodexAppRunning)
@@ -426,15 +438,18 @@ final class ProcessMonitoringCoordinator {
                 .filter { $0.tool == .codex }
                 .compactMap(\.sessionID)
         )
-        // Codex.app sessions: keep alive while the desktop app is running.
+        // Codex.app sessions stay listed while the desktop app is running.
+        // Idle age is not a removal signal: rollout rediscovery keeps finding
+        // the same open threads, and a 10-minute cutoff deleted them on the
+        // next tick, so the list flashed between empty and populated.
+        // Archive and thread-close set isSessionEnded; quitting the app drops
+        // them after the running-state grace window.
         for session in sessions where session.tool == .codex && !session.isDemoSession {
             if session.isCodexAppSession {
                 if session.isSessionEnded {
                     continue
                 }
-                let isStale = session.phase == .completed
-                    && session.updatedAt.addingTimeInterval(Self.codexAppStalenessTimeout) < Date.now
-                if isCodexAppRunning, !isStale {
+                if isCodexAppRunning {
                     aliveIDs.insert(session.id)
                 }
             } else if codexProcessIDs.contains(session.id) {
@@ -1669,5 +1684,34 @@ final class ProcessMonitoringCoordinator {
         case .hermes:
             return "Hermes \(session.id.prefix(8))"
         }
+    }
+}
+
+/// Confirms a desktop app has quit only after the "not running" probe holds.
+/// A single empty snapshot must not drop every session that app owns.
+struct DesktopAppRunningConfirmation: Equatable, Sendable {
+    var confirmedRunning = false
+    var missingSince: Date?
+
+    mutating func observe(isRunning: Bool, now: Date = .now, quitGrace: TimeInterval) -> Bool {
+        if isRunning {
+            missingSince = nil
+            confirmedRunning = true
+            return true
+        }
+
+        guard confirmedRunning else {
+            missingSince = nil
+            return false
+        }
+
+        let started = missingSince ?? now
+        missingSince = started
+        if now.timeIntervalSince(started) >= quitGrace {
+            confirmedRunning = false
+            missingSince = nil
+            return false
+        }
+        return true
     }
 }

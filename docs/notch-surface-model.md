@@ -22,6 +22,7 @@ Prompt queue:
 - Click-outside does not dismiss the island while a decision is unanswered. This is on by default.
 - A turn completion does not clear an unanswered approval or question. Session teardown still does.
 - Codex desktop turn end opens a completion card. Closing the thread still ends the session.
+- Open Codex.app threads stay in the session list while the app is running, including idle threads. Archive or thread-close removes a row. A single missed running-app probe does not clear the list.
 
 Auto-expanded cards are temporary surfaces:
 
