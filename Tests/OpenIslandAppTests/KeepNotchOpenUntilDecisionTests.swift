@@ -32,15 +32,15 @@ struct KeepNotchOpenUntilDecisionTests {
     }
 
     @Test
-    func preferenceIsOffByDefaultSoClickOutsideStillDismisses() {
+    func preferenceKeepsDecisionCardsOpenByDefault() {
         let model = AppModel()
-        #expect(model.keepNotchOpenUntilDecision == false)
+        #expect(model.keepNotchOpenUntilDecision == true)
 
         model.state = SessionState(sessions: [Self.approvalSession()])
         model.notchStatus = .opened
         model.notchOpenReason = .notification
 
-        #expect(model.shouldBlockDismissWhileAwaitingDecision == false)
+        #expect(model.shouldBlockDismissWhileAwaitingDecision == true)
     }
 
     @Test

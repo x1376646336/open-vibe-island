@@ -15,6 +15,14 @@ Routing rules:
 - `questionAsked` opens `questionCard`
 - `sessionCompleted` opens `completionCard`
 
+Prompt queue:
+
+- Approval and question cards outrank completion reminders. They are not hidden when that session's terminal is already frontmost, and they can replace an open session list.
+- A completion reminder waits until the session list closes. It stays quiet when that session is already focused, and a later turn can still notify after an earlier completion.
+- Click-outside does not dismiss the island while a decision is unanswered. This is on by default.
+- A turn completion does not clear an unanswered approval or question. Session teardown still does.
+- Codex desktop turn end opens a completion card. Closing the thread still ends the session.
+
 Auto-expanded cards are temporary surfaces:
 
 - they auto-collapse after a short timeout

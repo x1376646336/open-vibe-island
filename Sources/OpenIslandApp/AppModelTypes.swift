@@ -17,7 +17,7 @@ enum NotchOpenReason: Equatable {
     case boot
 }
 
-enum TrackedEventIngress {
+enum TrackedEventIngress: Equatable {
     case bridge
     case rollout
 }

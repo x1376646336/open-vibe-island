@@ -19,7 +19,8 @@ final class AppModel {
     private static let showDockIconDefaultsKey = "app.showDockIcon"
     private static let hapticFeedbackEnabledDefaultsKey = "app.hapticFeedbackEnabled"
     /// When true, click-outside does not dismiss the notch while any session
-    /// is waiting for approval or an answer (#547).
+    /// is waiting for approval or an answer (#547). Default on: an unanswered
+    /// decision is a blocking prompt and should stay until the user acts.
     private static let keepNotchOpenUntilDecisionDefaultsKey = "app.keepNotchOpenUntilDecision"
     private static let islandRightSlotDefaultsKey = "appearance.island.v6.rightSlot"
     private static let islandCenterLabelDefaultsKey = "appearance.island.v6.centerLabel"
@@ -287,11 +288,9 @@ final class AppModel {
         }
     }
     /// Keep the island open until the user acts on a pending approval /
-    /// question surface (Settings → General). Opt-in: permission and
-    /// question cards never auto-collapse, so with this on the only way to
-    /// get rid of one is to answer it — clicking into the terminal to type
-    /// the answer no longer dismisses the card.
-    var keepNotchOpenUntilDecision: Bool = false {
+    /// question surface (Settings → General). On by default so a click into
+    /// the terminal does not hide a prompt the agent is still waiting on.
+    var keepNotchOpenUntilDecision: Bool = true {
         didSet {
             guard hasFinishedInit, keepNotchOpenUntilDecision != oldValue else { return }
             UserDefaults.standard.set(keepNotchOpenUntilDecision, forKey: Self.keepNotchOpenUntilDecisionDefaultsKey)
@@ -593,6 +592,9 @@ final class AppModel {
     @ObservationIgnored
     private var notificationPresentationTask: Task<Void, Never>?
 
+    @ObservationIgnored
+    private var notificationQueue = IslandNotificationQueue()
+
     private static func appearanceDefaultsKey(_ profile: IslandAppearanceDisplayProfile, _ name: String) -> String {
         "appearance.island.v8.\(profile.rawValue).\(name)"
     }
@@ -654,7 +656,7 @@ final class AppModel {
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
-            Self.keepNotchOpenUntilDecisionDefaultsKey: false,
+            Self.keepNotchOpenUntilDecisionDefaultsKey: true,
             Self.completionReplyEnabledDefaultsKey: false,
             Self.suppressFrontmostNotificationsDefaultsKey: true,
         ])
@@ -740,6 +742,9 @@ final class AppModel {
         codexAppServer.isSessionTracked = { [weak self] id in
             self?.state.session(id: id) != nil
         }
+        codexAppServer.sessionPhase = { [weak self] id in
+            self?.state.session(id: id)?.phase
+        }
 
         monitoring.syntheticClaudeSessionPrefix = Self.syntheticClaudeSessionPrefix
         monitoring.stateAccessor = { [weak self] in self?.state ?? SessionState() }
@@ -747,6 +752,10 @@ final class AppModel {
         monitoring.onSessionsReconciled = { [weak self] in
             self?.synchronizeSelection()
             self?.refreshOverlayPlacementIfVisible()
+            self?.replayQueuedNotifications()
+        }
+        monitoring.onInitialLiveResolutionFinished = { [weak self] in
+            self?.replayQueuedNotifications()
         }
         monitoring.onPersistenceNeeded = { [weak self] in
             self?.discovery.scheduleCodexSessionPersistence()
@@ -1565,10 +1574,14 @@ final class AppModel {
         // the event. Used to suppress duplicate/stale completion notifications
         // (e.g. rollout watcher re-discovering an old completion on startup,
         // or producing a duplicate sessionCompleted that races with the bridge).
-        let wasAlreadyCompleted: Bool = {
-            guard case let .sessionCompleted(payload) = event else { return false }
-            return state.session(id: payload.sessionID)?.phase == .completed
+        let completionSnapshot: (wasAlreadyCompleted: Bool, updatedAt: Date)? = {
+            guard case let .sessionCompleted(payload) = event,
+                  let session = state.session(id: payload.sessionID) else {
+                return nil
+            }
+            return (session.phase == .completed, session.updatedAt)
         }()
+        let wasAlreadyCompleted = completionSnapshot?.wasAlreadyCompleted ?? false
 
         // Guard: don't let rollout events downgrade a session from completed
         // back to running. The bridge's sessionCompleted is authoritative; the
@@ -1625,62 +1638,241 @@ final class AppModel {
             lastActionMessage = describe(event)
         }
 
-        if let surface = IslandSurface.notificationSurface(for: event) {
-            scheduleNotificationSurfacePresentationIfNeeded(
-                surface,
-                wasAlreadyCompleted: wasAlreadyCompleted,
-                ingress: ingress
+        enqueueNotificationIfNeeded(
+            event,
+            wasAlreadyCompleted: wasAlreadyCompleted,
+            priorUpdatedAt: completionSnapshot?.updatedAt,
+            ingress: ingress
+        )
+    }
+
+    /// Shows the next queued prompt when the island closes, the pointer leaves
+    /// a card, or startup probing finishes.
+    func replayQueuedNotifications() {
+        drainNotificationQueue()
+    }
+
+    /// Waits for an in-flight frontmost check so tests can observe the result.
+    func finishPendingNotificationWork() async {
+        await notificationPresentationTask?.value
+    }
+
+    private func enqueueNotificationIfNeeded(
+        _ event: AgentEvent,
+        wasAlreadyCompleted: Bool,
+        priorUpdatedAt: Date?,
+        ingress: TrackedEventIngress
+    ) {
+        guard let item = notificationItem(
+            for: event,
+            wasAlreadyCompleted: wasAlreadyCompleted,
+            priorUpdatedAt: priorUpdatedAt,
+            ingress: ingress
+        ) else {
+            return
+        }
+
+        notificationQueue.enqueue(item)
+        drainNotificationQueue()
+    }
+
+    private func notificationItem(
+        for event: AgentEvent,
+        wasAlreadyCompleted: Bool,
+        priorUpdatedAt: Date?,
+        ingress: TrackedEventIngress
+    ) -> IslandNotificationQueue.Item? {
+        guard let surface = IslandSurface.notificationSurface(for: event),
+              let sessionID = surface.sessionID else {
+            return nil
+        }
+
+        switch event {
+        case let .permissionRequested(payload):
+            return IslandNotificationQueue.Item(
+                kind: .decision,
+                surface: surface,
+                sessionID: sessionID,
+                identity: IslandNotificationQueue.decisionIdentity(
+                    sessionID: sessionID,
+                    requestID: payload.request.id.uuidString
+                ),
+                ingress: ingress,
+                suppressWhenFrontmost: false
             )
+        case let .questionAsked(payload):
+            return IslandNotificationQueue.Item(
+                kind: .decision,
+                surface: surface,
+                sessionID: sessionID,
+                identity: IslandNotificationQueue.decisionIdentity(
+                    sessionID: sessionID,
+                    requestID: payload.prompt.id.uuidString
+                ),
+                ingress: ingress,
+                suppressWhenFrontmost: false
+            )
+        case let .sessionCompleted(payload):
+            if state.session(id: payload.sessionID)?.phase.requiresAttention == true {
+                return nil
+            }
+            guard !shouldSuppressCompletion(
+                payload,
+                wasAlreadyCompleted: wasAlreadyCompleted,
+                priorUpdatedAt: priorUpdatedAt
+            ) else {
+                return nil
+            }
+            return IslandNotificationQueue.Item(
+                kind: .completion,
+                surface: surface,
+                sessionID: sessionID,
+                identity: IslandNotificationQueue.completionIdentity(
+                    sessionID: sessionID,
+                    timestamp: payload.timestamp,
+                    summary: payload.summary
+                ),
+                ingress: ingress,
+                suppressWhenFrontmost: true
+            )
+        default:
+            return nil
         }
     }
 
-    private func scheduleNotificationSurfacePresentationIfNeeded(
-        _ surface: IslandSurface,
+    /// Drops a completion that was already shown, or a rediscovery of a turn
+    /// that was already completed before this event. A later turn still notifies.
+    private func shouldSuppressCompletion(
+        _ payload: SessionCompleted,
         wasAlreadyCompleted: Bool,
-        ingress: TrackedEventIngress
-    ) {
-        guard !wasAlreadyCompleted,
-              notificationSurfaceIsEligibleForPresentation(surface, ingress: ingress),
-              let sessionID = surface.sessionID,
-              let session = state.session(id: sessionID) else {
+        priorUpdatedAt: Date?
+    ) -> Bool {
+        let identity = IslandNotificationQueue.completionIdentity(
+            sessionID: payload.sessionID,
+            timestamp: payload.timestamp,
+            summary: payload.summary
+        )
+        if notificationQueue.hasPresentedCompletion(identity) {
+            return true
+        }
+        guard wasAlreadyCompleted, let priorUpdatedAt else {
+            return false
+        }
+        return payload.timestamp <= priorUpdatedAt
+    }
+
+    private func drainNotificationQueue() {
+        notificationQueue.prune { item in
+            guard let session = state.session(id: item.sessionID) else {
+                return false
+            }
+            return item.surface.matchesCurrentState(of: session)
+        }
+
+        guard let item = notificationQueue.next(where: canPresentNotification) else {
             return
         }
 
-        guard suppressFrontmostNotifications else {
-            presentNotificationSurface(surface)
+        if isAlreadyShowing(item), item.kind == .completion {
+            notificationQueue.markPresented(item)
             return
         }
 
+        if item.suppressWhenFrontmost, suppressFrontmostNotifications {
+            scheduleFrontmostSuppressedPresentation(item)
+            return
+        }
+
+        notificationPresentationTask?.cancel()
+        notificationPresentationTask = nil
+        notificationQueue.markPresented(item)
+        presentNotificationSurface(item.surface)
+    }
+
+    private func isAlreadyShowing(_ item: IslandNotificationQueue.Item) -> Bool {
+        notchStatus == .opened
+            && notchOpenReason == .notification
+            && islandSurface == item.surface
+    }
+
+    private func canPresentNotification(_ item: IslandNotificationQueue.Item) -> Bool {
+        guard let session = state.session(id: item.sessionID),
+              item.surface.matchesCurrentState(of: session) else {
+            return false
+        }
+
+        // An open approval or question stays until the user acts. A newer
+        // prompt waits behind it instead of covering it.
+        if isShowingUnansweredDecision(otherThan: item.sessionID) {
+            return false
+        }
+
+        if item.kind == .decision {
+            let pointerIsHoldingAnotherCard = overlay.shouldPreserveCurrentNotificationSurface(against: item.surface)
+                && islandSurface.sessionID != item.sessionID
+            return !pointerIsHoldingAnotherCard
+        }
+
+        if isResolvingInitialLiveSessions && item.ingress != .bridge {
+            return false
+        }
+        if notchStatus != .closed && notchOpenReason != .notification {
+            return false
+        }
+        if notchOpenReason == .notification,
+           let currentID = islandSurface.sessionID,
+           let current = state.session(id: currentID),
+           current.phase.requiresAttention {
+            return false
+        }
+        return !overlay.shouldPreserveCurrentNotificationSurface(against: item.surface)
+    }
+
+    private func isShowingUnansweredDecision(otherThan sessionID: String) -> Bool {
+        guard notchStatus == .opened,
+              notchOpenReason == .notification,
+              let currentID = islandSurface.sessionID,
+              currentID != sessionID,
+              let current = state.session(id: currentID) else {
+            return false
+        }
+        return current.phase.requiresAttention
+    }
+
+    private func scheduleFrontmostSuppressedPresentation(_ item: IslandNotificationQueue.Item) {
         notificationPresentationTask?.cancel()
         notificationPresentationTask = Task { @MainActor [weak self] in
             guard let self else {
                 return
             }
 
-            let shouldSuppress = await self.isNotificationSessionAlreadyFrontmost(session)
-            guard !Task.isCancelled,
-                  !shouldSuppress,
-                  self.notificationSurfaceIsEligibleForPresentation(surface, ingress: ingress) else {
+            let session = self.state.session(id: item.sessionID)
+            let shouldSuppress = if let session {
+                await self.isNotificationSessionAlreadyFrontmost(session)
+            } else {
+                false
+            }
+            guard !Task.isCancelled else {
+                return
+            }
+            // A newer prompt for this session may have replaced the item while
+            // the frontmost probe was running.
+            guard self.notificationQueue.items.contains(where: { $0.identity == item.identity }) else {
+                self.drainNotificationQueue()
                 return
             }
 
-            self.presentNotificationSurface(surface)
-        }
-    }
+            if shouldSuppress || !self.canPresentNotification(item) {
+                if shouldSuppress {
+                    self.notificationQueue.suppress(item)
+                }
+                self.drainNotificationQueue()
+                return
+            }
 
-    private func notificationSurfaceIsEligibleForPresentation(
-        _ surface: IslandSurface,
-        ingress: TrackedEventIngress
-    ) -> Bool {
-        guard let sessionID = surface.sessionID,
-              let session = state.session(id: sessionID) else {
-            return false
+            self.notificationQueue.markPresented(item)
+            self.presentNotificationSurface(item.surface)
         }
-
-        return (ingress == .bridge || !isResolvingInitialLiveSessions)
-            && (notchStatus == .closed || notchOpenReason == .notification)
-            && !overlay.shouldPreserveCurrentNotificationSurface(against: surface)
-            && surface.matchesCurrentState(of: session)
     }
 
     private func synchronizeSelection() {

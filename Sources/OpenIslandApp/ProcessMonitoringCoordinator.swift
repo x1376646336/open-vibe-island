@@ -8,7 +8,17 @@ typealias ActiveProcessSnapshot = ActiveAgentProcessDiscovery.ProcessSnapshot
 @MainActor
 @Observable
 final class ProcessMonitoringCoordinator {
-    var isResolvingInitialLiveSessions = false
+    var isResolvingInitialLiveSessions = false {
+        didSet {
+            guard oldValue, !isResolvingInitialLiveSessions else { return }
+            onInitialLiveResolutionFinished?()
+        }
+    }
+
+    /// Fires once the startup probe window ends, so prompts deferred during
+    /// that window can be shown.
+    @ObservationIgnored
+    var onInitialLiveResolutionFinished: (() -> Void)?
 
     @ObservationIgnored
     var syntheticClaudeSessionPrefix = ""

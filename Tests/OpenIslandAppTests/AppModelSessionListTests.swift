@@ -577,13 +577,14 @@ struct AppModelSessionListTests {
     }
 
     @Test
-    func bridgeNotificationIsSuppressedWhenSessionIsAlreadyFrontmost() async throws {
+    func bridgeApprovalStillOpensWhenSessionIsAlreadyFrontmost() {
         let now = Date(timeIntervalSince1970: 2_000)
         let model = AppModel(
             isNotificationSessionAlreadyFrontmost: { session in
                 session.id == "frontmost-session"
             }
         )
+        model.suppressFrontmostNotifications = true
         model.notchStatus = .closed
         model.notchOpenReason = nil
         model.state = SessionState(
@@ -617,14 +618,9 @@ struct AppModelSessionListTests {
             ingress: .bridge
         )
 
-        for _ in 0..<20 {
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        #expect(model.notchStatus == .closed)
-        #expect(model.notchOpenReason == nil)
-        #expect(model.islandSurface == .sessionList())
+        #expect(model.notchStatus == .opened)
+        #expect(model.notchOpenReason == .notification)
+        #expect(model.islandSurface == .sessionList(actionableSessionID: "frontmost-session"))
     }
 
     @Test
