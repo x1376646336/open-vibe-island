@@ -93,6 +93,7 @@ struct GrokDesktopCoordinatorTests {
 
         let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
         let harness = RecorderHarness()
+        defer { harness.coordinator.grokDesktopWatcher.stop() }
 
         // Initial live poll sees Turn 1 complete shortly after coordinator launch -> notifies ONCE.
         let result1 = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: turn1At)
@@ -204,6 +205,7 @@ struct GrokDesktopCoordinatorTests {
 
         let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
         let harness = RecorderHarness()
+        defer { harness.coordinator.grokDesktopWatcher.stop() }
 
         // Discovery sees live running session first.
         let runningResult = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: startedAt)
@@ -283,6 +285,7 @@ struct GrokDesktopCoordinatorTests {
 
         let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
         let harness = RecorderHarness()
+        defer { harness.coordinator.grokDesktopWatcher.stop() }
 
         let result = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: turn1At)
         harness.coordinator.applyGrokDesktopDiscovery(
@@ -305,7 +308,174 @@ struct GrokDesktopCoordinatorTests {
             now: now,
             coordinatorStartDateOverride: startDate
         )
+        harness.coordinator.grokDesktopWatcher.stop()
         #expect(harness.state.sessions.isEmpty)
         #expect(harness.events.count == 2)
+    }
+
+    @Test
+    func discoveryBeatingWatcherOnTrackedRunningGrokSessionStillNotifiesCompletion() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("grok-race-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let now = Date.now
+        let startDate = now.addingTimeInterval(-60)
+        let startedAt = now.addingTimeInterval(-10)
+        let endedAt = now.addingTimeInterval(-2)
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        try writeSessionFiles(
+            root: root,
+            sessionID: "sess-race",
+            createdAt: startedAt,
+            updatedAt: startedAt,
+            events: [
+                #"{"ts":"\#(iso.string(from: startedAt))","type":"turn_started","session_id":"sess-race","model_id":"grok-4.7"}"#,
+            ]
+        )
+
+        let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
+        let harness = RecorderHarness()
+        defer { harness.coordinator.grokDesktopWatcher.stop() }
+
+        let runningResult = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: startedAt)
+        harness.coordinator.applyGrokDesktopDiscovery(
+            runningResult,
+            emitLiveNotifications: true,
+            isGrokAppRunningOverride: true,
+            now: startedAt,
+            coordinatorStartDateOverride: startDate
+        )
+        #expect(harness.state.session(id: "sess-race")?.phase == .running)
+        #expect(harness.events.isEmpty)
+
+        // Turn completes on disk and the 3s discovery scan sees it before the 2s watcher fires.
+        try writeSessionFiles(
+            root: root,
+            sessionID: "sess-race",
+            createdAt: startedAt,
+            updatedAt: endedAt,
+            events: [
+                #"{"ts":"\#(iso.string(from: startedAt))","type":"turn_started","session_id":"sess-race","model_id":"grok-4.7"}"#,
+                #"{"ts":"\#(iso.string(from: endedAt))","type":"turn_ended","outcome":"completed"}"#,
+            ],
+            lastTurnSummary: "All checks green"
+        )
+
+        let completedResult = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: now)
+        harness.coordinator.applyGrokDesktopDiscovery(
+            completedResult,
+            emitLiveNotifications: true,
+            isGrokAppRunningOverride: true,
+            now: now,
+            coordinatorStartDateOverride: startDate
+        )
+
+        let completionEvents = harness.events.filter {
+            if case .sessionCompleted = $0 { return true }
+            return false
+        }
+        #expect(completionEvents.count == 1)
+        #expect(harness.state.session(id: "sess-race")?.phase == .completed)
+        #expect(harness.state.session(id: "sess-race")?.summary == "All checks green")
+
+        // Repeated discovery poll does not emit a duplicate completion.
+        harness.coordinator.applyGrokDesktopDiscovery(
+            completedResult,
+            emitLiveNotifications: true,
+            isGrokAppRunningOverride: true,
+            now: now.addingTimeInterval(3),
+            coordinatorStartDateOverride: startDate
+        )
+        let completionEventsAfterSecondPoll = harness.events.filter {
+            if case .sessionCompleted = $0 { return true }
+            return false
+        }
+        #expect(completionEventsAfterSecondPoll.count == 1)
+    }
+
+    @Test
+    func codexAppServerTurnCompletedAndIdleEmitCompletionWithoutSwallowingNotification() throws {
+        @MainActor
+        final class CodexBox {
+            var state = SessionState(
+                sessions: [
+                    AgentSession(
+                        id: "thread-1",
+                        title: "Codex · demo",
+                        tool: .codex,
+                        origin: .live,
+                        attachmentState: .attached,
+                        phase: .running,
+                        summary: "Working",
+                        updatedAt: .now,
+                        jumpTarget: JumpTarget(
+                            terminalApp: "Codex.app",
+                            workspaceName: "demo",
+                            paneTitle: "Demo"
+                        )
+                    ),
+                ]
+            )
+            var emitted: [AgentEvent] = []
+        }
+
+        let box = CodexBox()
+        let coordinator = CodexAppServerCoordinator()
+        coordinator.isSessionTracked = { id in box.state.session(id: id) != nil }
+        coordinator.sessionPhaseAccessor = { id in box.state.session(id: id)?.phase }
+        coordinator.onEvent = { event in
+            box.emitted.append(event)
+            box.state.apply(event)
+        }
+
+        let completedTurn = try JSONDecoder().decode(CodexTurn.self, from: Data(#"{"id":"turn-1","status":"completed"}"#.utf8))
+        let idleStatus = try JSONDecoder().decode(CodexThreadStatus.self, from: Data(#"{"type":"idle"}"#.utf8))
+
+        coordinator.handleNotification(.turnCompleted(threadId: "thread-1", turn: completedTurn))
+        #expect(box.emitted.count == 1)
+        #expect(IslandSurface.notificationSurface(for: box.emitted[0]) == .sessionList(actionableSessionID: "thread-1"))
+        #expect(box.state.session(id: "thread-1")?.phase == .completed)
+        #expect(box.state.session(id: "thread-1")?.isSessionEnded == false)
+
+        // Subsequent idle notification must not overwrite summary or re-emit.
+        coordinator.handleNotification(.threadStatusChanged(threadId: "thread-1", status: idleStatus))
+        #expect(box.emitted.count == 1)
+    }
+
+    @Test
+    func processMonitoringClearsInitialResolutionAfterTimeoutWhenTerminalProbeUnavailable() {
+        let monitoring = ProcessMonitoringCoordinator()
+        monitoring.initialResolutionTimeout = 0
+
+        let ghosttySession = AgentSession(
+            id: "ghostty-tcc",
+            title: "Codex · repo",
+            tool: .codex,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Working",
+            updatedAt: .now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Ghostty",
+                workspaceName: "repo",
+                paneTitle: "codex"
+            )
+        )
+        monitoring.stateAccessor = { SessionState(sessions: [ghosttySession]) }
+        monitoring.isResolvingInitialLiveSessions = true
+
+        monitoring.reconcileSessionAttachments(
+            activeProcesses: [],
+            ghosttyAvailability: .unavailable(appIsRunning: true),
+            terminalAvailability: .unavailable(appIsRunning: true),
+            observedCodexAppRunning: false,
+            observedGrokAppRunning: false
+        )
+
+        #expect(monitoring.isResolvingInitialLiveSessions == false)
     }
 }

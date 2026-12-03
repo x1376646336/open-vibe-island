@@ -117,13 +117,42 @@ struct TerminalSessionAttachmentProbe {
     ) -> ResolutionReport {
         sessionResolutionReport(
             for: sessions,
-            ghosttyAvailability: ghosttySnapshotAvailability(),
-            terminalAvailability: terminalSnapshotAvailability(),
-            itermAvailability: itermSnapshotAvailability(),
+            ghosttyAvailability: Self.requiresGhosttyProbe(for: sessions)
+                ? ghosttySnapshotAvailability()
+                : .available([], appIsRunning: false),
+            terminalAvailability: Self.requiresTerminalProbe(for: sessions)
+                ? terminalSnapshotAvailability()
+                : .available([], appIsRunning: false),
+            itermAvailability: Self.requiresITermProbe(for: sessions)
+                ? itermSnapshotAvailability()
+                : .available([], appIsRunning: false),
             activeProcesses: activeProcesses,
             allowRecentAttachmentGrace: allowRecentAttachmentGrace,
             now: now
         )
+    }
+
+    static func requiresGhosttyProbe(for sessions: [AgentSession]) -> Bool {
+        sessions.contains { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "ghostty" || isAmbiguousTerminalSession($0) }
+    }
+
+    static func requiresTerminalProbe(for sessions: [AgentSession]) -> Bool {
+        sessions.contains { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "terminal" || isAmbiguousTerminalSession($0) }
+    }
+
+    static func requiresITermProbe(for sessions: [AgentSession]) -> Bool {
+        sessions.contains { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "iterm" || isAmbiguousTerminalSession($0) }
+    }
+
+    private static func isAmbiguousTerminalSession(_ session: AgentSession) -> Bool {
+        if session.isCodexAppSession || session.isGrokAppSession {
+            return false
+        }
+        guard let terminalName = Self.normalizedTerminalName(for: session.jumpTarget?.terminalApp),
+              !terminalName.isEmpty else {
+            return true
+        }
+        return terminalName == "unknown"
     }
 
     func sessionResolutionReport(
@@ -138,25 +167,17 @@ struct TerminalSessionAttachmentProbe {
         guard !sessions.isEmpty else {
             return ResolutionReport(
                 resolutions: [:],
-                isAuthoritative: ghosttyAvailability.isAuthoritative
-                    && terminalAvailability.isAuthoritative
-                    && itermAvailability.isAuthoritative
+                isAuthoritative: true
             )
         }
 
-        let ghosttySessions = sessions.filter { normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "ghostty" }
-        let terminalSessions = sessions.filter { normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "terminal" }
-        let itermSessions = sessions.filter { normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "iterm" }
-        let ambiguousSessions = sessions.filter { session in
-            guard let terminalName = normalizedTerminalName(for: session.jumpTarget?.terminalApp) else {
-                return true
-            }
-
-            return terminalName != "ghostty" && terminalName != "terminal"
-                && terminalName != "iterm"
-                && terminalName != "kaku" && terminalName != "wezterm"
-                && terminalName != "rex"
-        }
+        let ghosttySessions = sessions.filter { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "ghostty" }
+        let terminalSessions = sessions.filter { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "terminal" }
+        let itermSessions = sessions.filter { Self.normalizedTerminalName(for: $0.jumpTarget?.terminalApp) == "iterm" }
+        let ambiguousSessions = sessions.filter(Self.isAmbiguousTerminalSession)
+        let needsGhosttyProbe = !ghosttySessions.isEmpty || !ambiguousSessions.isEmpty
+        let needsTerminalProbe = !terminalSessions.isEmpty || !ambiguousSessions.isEmpty
+        let needsITermProbe = !itermSessions.isEmpty || !ambiguousSessions.isEmpty
         let activeProcessesBySessionID = activeProcessesBySessionID(
             for: sessions,
             activeProcesses: activeProcesses
@@ -286,9 +307,9 @@ struct TerminalSessionAttachmentProbe {
 
         return ResolutionReport(
             resolutions: resolutions,
-            isAuthoritative: ghosttyAvailability.isAuthoritative
-                && terminalAvailability.isAuthoritative
-                && itermAvailability.isAuthoritative
+            isAuthoritative: (!needsGhosttyProbe || ghosttyAvailability.isAuthoritative)
+                && (!needsTerminalProbe || terminalAvailability.isAuthoritative)
+                && (!needsITermProbe || itermAvailability.isAuthoritative)
         )
     }
 
@@ -1311,6 +1332,10 @@ struct TerminalSessionAttachmentProbe {
     }
 
     private func normalizedTerminalName(for value: String?) -> String? {
+        Self.normalizedTerminalName(for: value)
+    }
+
+    private static func normalizedTerminalName(for value: String?) -> String? {
         value?
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()

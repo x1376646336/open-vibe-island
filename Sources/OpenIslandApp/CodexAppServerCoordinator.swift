@@ -31,6 +31,12 @@ final class CodexAppServerCoordinator {
     @ObservationIgnored
     var isSessionTracked: ((String) -> Bool)?
 
+    /// Returns the current tracked phase for a session so idle/error status
+    /// updates don't overwrite an already-completed turn summary or re-trigger
+    /// `wasAlreadyCompleted` guards before `turnCompleted` / rollout completion arrives.
+    @ObservationIgnored
+    var sessionPhaseAccessor: ((String) -> SessionPhase?)?
+
     private(set) var isConnected = false
 
     // MARK: - Public API
@@ -113,7 +119,7 @@ final class CodexAppServerCoordinator {
 
     // MARK: - Notification handling
 
-    private func handleNotification(_ notification: CodexAppServerNotification) {
+    func handleNotification(_ notification: CodexAppServerNotification) {
         switch notification {
         case .threadStarted(let thread):
             guard !thread.ephemeral else { return }
@@ -157,25 +163,25 @@ final class CodexAppServerCoordinator {
                     ))
                 }
             case .idle:
-                // Idle means "between turns" in the same thread — the thread
-                // is still open.  Only `thread/closed` truly ends a session.
-                onEvent?(.activityUpdated(
-                    SessionActivityUpdated(
+                // Idle means "between turns" in the same thread — emit a turn-level
+                // completion (without `isSessionEnd`) when transitioning out of active
+                // work so notifications fire instead of getting masked by `wasAlreadyCompleted`.
+                guard sessionPhaseAccessor?(threadId) != .completed else { break }
+                onEvent?(.sessionCompleted(
+                    SessionCompleted(
                         sessionID: threadId,
-                        summary: "Idle.",
-                        phase: .completed,
+                        summary: "Turn completed.",
                         timestamp: .now
                     )
                 ))
             case .systemError:
                 // Quota limits and other hard failures can leave the thread in
-                // systemError without a turn/completed notification. Mark the
-                // turn as finished so the island does not stay stuck running.
-                onEvent?(.activityUpdated(
-                    SessionActivityUpdated(
+                // systemError without a turn/completed notification.
+                guard sessionPhaseAccessor?(threadId) != .completed else { break }
+                onEvent?(.sessionCompleted(
+                    SessionCompleted(
                         sessionID: threadId,
                         summary: "Turn failed.",
-                        phase: .completed,
                         timestamp: .now
                     )
                 ))
@@ -211,10 +217,22 @@ final class CodexAppServerCoordinator {
             ))
 
         case .turnCompleted(let threadId, let turn):
-            // A turn completing doesn't end the thread — the user can send
-            // another message.  Use activityUpdated(phase: .completed) so the
-            // session stays visible as "Completed" rather than being torn
-            // down.  `thread/closed` is the authoritative end signal.
+            // A turn completing doesn't end the thread (omit `isSessionEnd` so the
+            // row stays visible), while emitting `.sessionCompleted` triggers the
+            // completion banner + sound immediately instead of letting an earlier
+            // `.activityUpdated(phase: .completed)` poison `wasAlreadyCompleted`.
+            if turn.status == .inProgress {
+                onEvent?(.activityUpdated(
+                    SessionActivityUpdated(
+                        sessionID: threadId,
+                        summary: "Turn in progress.",
+                        phase: .running,
+                        timestamp: .now
+                    )
+                ))
+                break
+            }
+
             let summary: String
             switch turn.status {
             case .completed: summary = "Turn completed."
@@ -222,12 +240,12 @@ final class CodexAppServerCoordinator {
             case .failed: summary = "Turn failed."
             case .inProgress: summary = "Turn in progress."
             }
-            onEvent?(.activityUpdated(
-                SessionActivityUpdated(
+            onEvent?(.sessionCompleted(
+                SessionCompleted(
                     sessionID: threadId,
                     summary: summary,
-                    phase: .completed,
-                    timestamp: .now
+                    timestamp: .now,
+                    isInterrupt: turn.status == .interrupted ? true : nil
                 )
             ))
 

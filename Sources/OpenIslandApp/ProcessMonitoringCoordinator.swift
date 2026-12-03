@@ -8,7 +8,23 @@ typealias ActiveProcessSnapshot = ActiveAgentProcessDiscovery.ProcessSnapshot
 @MainActor
 @Observable
 final class ProcessMonitoringCoordinator {
-    var isResolvingInitialLiveSessions = false
+    var isResolvingInitialLiveSessions = false {
+        didSet {
+            if isResolvingInitialLiveSessions {
+                if oldValue == false {
+                    initialResolutionDeadline = Date.now.addingTimeInterval(initialResolutionTimeout)
+                }
+            } else {
+                initialResolutionDeadline = nil
+            }
+        }
+    }
+
+    @ObservationIgnored
+    var initialResolutionTimeout: TimeInterval = 8.0
+
+    @ObservationIgnored
+    private var initialResolutionDeadline: Date?
 
     @ObservationIgnored
     var syntheticClaudeSessionPrefix = ""
@@ -144,16 +160,23 @@ final class ProcessMonitoringCoordinator {
                     let discovery = self.activeAgentProcessDiscovery
                     let probe = self.terminalSessionAttachmentProbe
                     let resolver = self.terminalJumpTargetResolver
-                    let shouldResolveTerminals = hasTrackedLiveSessions
+                    let needsGhosttyProbe = hasTrackedLiveSessions
+                        && TerminalSessionAttachmentProbe.requiresGhosttyProbe(for: liveSessions)
+                    let needsTerminalProbe = hasTrackedLiveSessions
+                        && TerminalSessionAttachmentProbe.requiresTerminalProbe(for: liveSessions)
                     let (snapshots, ghosttyAvail, terminalAvail, jumpTargets) = await Task.detached(priority: .utility) {
                         let s = discovery.discover()
                         let g: TerminalSessionAttachmentProbe.SnapshotAvailability<TerminalSessionAttachmentProbe.GhosttyTerminalSnapshot>
                         let t: TerminalSessionAttachmentProbe.SnapshotAvailability<TerminalSessionAttachmentProbe.TerminalTabSnapshot>
                         let j: [String: JumpTarget]
 
-                        if shouldResolveTerminals {
-                            g = probe.ghosttySnapshotAvailability()
-                            t = probe.terminalSnapshotAvailability()
+                        if hasTrackedLiveSessions {
+                            g = needsGhosttyProbe
+                                ? probe.ghosttySnapshotAvailability()
+                                : .available([], appIsRunning: false)
+                            t = needsTerminalProbe
+                                ? probe.terminalSnapshotAvailability()
+                                : .available([], appIsRunning: false)
                             j = resolver.resolveJumpTargets(for: liveSessions, activeProcesses: s)
                         } else {
                             g = .available([], appIsRunning: false)
@@ -352,23 +375,37 @@ final class ProcessMonitoringCoordinator {
         // (including liveness and resolver jump targets) and skip the
         // write when nothing actually changed, avoiding unnecessary
         // SwiftUI view invalidation.
+        let hasFinishedInitialResolution = hasCompletedInitialResolution(
+            isAuthoritative: resolutionReport.isAuthoritative,
+            now: .now
+        )
         let anyChange = local != originalState
         if anyChange {
             state = local
         }
 
         guard anyChange else {
-            if resolutionReport.isAuthoritative {
+            if hasFinishedInitialResolution {
                 isResolvingInitialLiveSessions = false
             }
             return
         }
 
-        if resolutionReport.isAuthoritative {
+        if hasFinishedInitialResolution {
             isResolvingInitialLiveSessions = false
         }
         onSessionsReconciled?()
         onPersistenceNeeded?()
+    }
+
+    private func hasCompletedInitialResolution(isAuthoritative: Bool, now: Date) -> Bool {
+        if isAuthoritative {
+            return true
+        }
+        guard isResolvingInitialLiveSessions, let deadline = initialResolutionDeadline else {
+            return false
+        }
+        return now >= deadline
     }
 
     private func expireStalePiHeartbeatSessions(now: Date = .now) {

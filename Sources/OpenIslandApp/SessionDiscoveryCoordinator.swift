@@ -563,7 +563,8 @@ final class SessionDiscoveryCoordinator {
 
     private func applyCodexAppRediscovery(_ records: [CodexTrackedSessionRecord]) {
         let existingCodexSessions = state.sessions.filter { $0.tool == .codex }
-        let existingIDs = Set(existingCodexSessions.map(\.id))
+        let existingByID = Dictionary(uniqueKeysWithValues: existingCodexSessions.map { ($0.id, $0) })
+        let existingIDs = Set(existingByID.keys)
         let recordsToMerge = codexAppRediscoveryRecords(
             from: records,
             existingSessions: state.sessions
@@ -576,6 +577,24 @@ final class SessionDiscoveryCoordinator {
                 session.isProcessAlive = true
             }
             return session
+        }
+
+        // Emit `.sessionCompleted` before merging when a live tracked Codex session
+        // finishes on disk so `mergeDiscoveredSessions` doesn't flip `phase` silently
+        // and cause `wasAlreadyCompleted` to drop the rollout completion banner.
+        for discovered in discoveredSessions where discovered.phase == .completed {
+            guard let existing = existingByID[discovered.id], existing.phase != .completed else {
+                continue
+            }
+            onAgentEvent?(
+                .sessionCompleted(
+                    SessionCompleted(
+                        sessionID: discovered.id,
+                        summary: discovered.summary,
+                        timestamp: discovered.updatedAt
+                    )
+                )
+            )
         }
 
         let merged = mergeDiscoveredSessions(discoveredSessions)
@@ -612,7 +631,7 @@ final class SessionDiscoveryCoordinator {
     private enum GrokDiscoveryAction {
         case skip
         case merge
-        case notify
+        case notify(isAlreadyTracked: Bool)
     }
 
     /// Periodic Grok.app maintenance: discover newly opened desktop chats,
@@ -807,22 +826,22 @@ final class SessionDiscoveryCoordinator {
         }
 
         let isGrokAppRunning = isGrokAppRunningOverride ?? ProcessMonitoringCoordinator.isGrokDesktopAppRunning()
-        let existingIDs = Set(state.sessions.map(\.id))
+        let existingByID = Dictionary(uniqueKeysWithValues: state.sessions.map { ($0.id, $0) })
         let startDate = coordinatorStartDateOverride ?? coordinatorStartDate
 
         var sessionsToMerge: [AgentSession] = []
-        var fastNewSessionsToNotify: [AgentSession] = []
+        var sessionsToNotify: [(session: AgentSession, isAlreadyTracked: Bool)] = []
 
         for var discovered in result.sessions {
             let snapshot = result.snapshotsBySessionID[discovered.id]
             let previous = knownGrokDesktopStates[discovered.id]
-            let isCurrentlyTracked = existingIDs.contains(discovered.id)
+            let trackedSession = existingByID[discovered.id]
 
             let (action, updatedState) = evaluateGrokDiscoveryAction(
                 for: &discovered,
                 snapshot: snapshot,
                 previous: previous,
-                isCurrentlyTracked: isCurrentlyTracked,
+                trackedSession: trackedSession,
                 isGrokAppRunning: isGrokAppRunning,
                 emitLiveNotifications: emitLiveNotifications,
                 now: now,
@@ -833,8 +852,8 @@ final class SessionDiscoveryCoordinator {
             switch action {
             case .skip:
                 continue
-            case .notify:
-                fastNewSessionsToNotify.append(discovered)
+            case let .notify(isAlreadyTracked):
+                sessionsToNotify.append((discovered, isAlreadyTracked))
             case .merge:
                 sessionsToMerge.append(discovered)
             }
@@ -847,17 +866,18 @@ final class SessionDiscoveryCoordinator {
             }
         }
 
-        if !fastNewSessionsToNotify.isEmpty {
+        if !sessionsToNotify.isEmpty {
             isEmittingGrokDiscoveryNotifications = true
             defer { isEmittingGrokDiscoveryNotifications = false }
-            for session in fastNewSessionsToNotify {
-                emitGrokDiscoveryNotifications(for: session)
+            for entry in sessionsToNotify {
+                emitGrokDiscoveryNotifications(for: entry.session, isAlreadyTracked: entry.isAlreadyTracked)
             }
         }
 
         refreshGrokDesktopTracking()
 
-        let discoveredNewCount = sessionsToMerge.count { !existingIDs.contains($0.id) } + fastNewSessionsToNotify.count
+        let discoveredNewCount = sessionsToMerge.count { existingByID[$0.id] == nil }
+            + sessionsToNotify.count { !$0.isAlreadyTracked }
         if discoveredNewCount > 0 {
             onStatusMessage?("Discovered \(discoveredNewCount) recent Grok.app session(s).")
         }
@@ -867,12 +887,13 @@ final class SessionDiscoveryCoordinator {
         for discovered: inout AgentSession,
         snapshot: GrokDesktopEventSnapshot?,
         previous: KnownGrokDesktopState?,
-        isCurrentlyTracked: Bool,
+        trackedSession: AgentSession?,
         isGrokAppRunning: Bool,
         emitLiveNotifications: Bool,
         now: Date,
         startDate: Date
     ) -> (GrokDiscoveryAction, KnownGrokDesktopState) {
+        let isCurrentlyTracked = trackedSession != nil
         let effectivePhase = snapshot?.effectivePhase ?? discovered.phase
         let isRecentCompletion = effectivePhase == .completed
             && now.timeIntervalSince(discovered.updatedAt) <= Self.grokDesktopCompletedStalenessTimeout
@@ -932,7 +953,24 @@ final class SessionDiscoveryCoordinator {
             return (.skip, nextState)
         }
 
-        let canNotifyNow = emitLiveNotifications && !isCurrentlyTracked && shouldSurface && hasNewActivity
+        if let trackedSession {
+            if emitLiveNotifications && shouldSurface {
+                if trackedSession.phase != .completed
+                    && effectivePhase == .completed
+                    && completedTurnCount > (previous?.handledCompletedTurns ?? 0) {
+                    return (.notify(isAlreadyTracked: true), nextState)
+                }
+                if trackedSession.phase != .waitingForApproval
+                    && effectivePhase == .waitingForApproval
+                    && pendingPermissionCount > (previous?.handledPermissionCount ?? 0)
+                    && discovered.permissionRequest != nil {
+                    return (.notify(isAlreadyTracked: true), nextState)
+                }
+            }
+            return (.merge, nextState)
+        }
+
+        let canNotifyNow = emitLiveNotifications && shouldSurface && hasNewActivity
         let shouldNotifyCompleted: Bool
         if canNotifyNow && effectivePhase == .completed {
             if let previous {
@@ -958,7 +996,7 @@ final class SessionDiscoveryCoordinator {
         }
 
         if shouldNotifyCompleted || shouldNotifyApproval {
-            return (.notify, nextState)
+            return (.notify(isAlreadyTracked: false), nextState)
         }
         return (.merge, nextState)
     }
@@ -993,21 +1031,35 @@ final class SessionDiscoveryCoordinator {
         return effectivePhase != .completed && discoveredUpdatedAt > previous.updatedAt.addingTimeInterval(0.5)
     }
 
-    private func emitGrokDiscoveryNotifications(for session: AgentSession) {
-        let startEvent = AgentEvent.sessionStarted(
-            SessionStarted(
-                sessionID: session.id,
-                title: session.title,
-                tool: session.tool,
-                origin: session.origin ?? .live,
-                initialPhase: .running,
-                summary: "Grok is working in \(session.jumpTarget?.workspaceName ?? "Workspace").",
-                timestamp: session.firstSeenAt,
-                jumpTarget: session.jumpTarget,
-                grokMetadata: session.grokMetadata
+    private func emitGrokDiscoveryNotifications(for session: AgentSession, isAlreadyTracked: Bool) {
+        if isAlreadyTracked {
+            if let grokMetadata = session.grokMetadata, !grokMetadata.isEmpty {
+                onGrokDesktopEvent?(
+                    .grokSessionMetadataUpdated(
+                        GrokSessionMetadataUpdated(
+                            sessionID: session.id,
+                            grokMetadata: grokMetadata,
+                            timestamp: session.updatedAt
+                        )
+                    )
+                )
+            }
+        } else {
+            let startEvent = AgentEvent.sessionStarted(
+                SessionStarted(
+                    sessionID: session.id,
+                    title: session.title,
+                    tool: session.tool,
+                    origin: session.origin ?? .live,
+                    initialPhase: .running,
+                    summary: "Grok is working in \(session.jumpTarget?.workspaceName ?? "Workspace").",
+                    timestamp: session.firstSeenAt,
+                    jumpTarget: session.jumpTarget,
+                    grokMetadata: session.grokMetadata
+                )
             )
-        )
-        onGrokDesktopEvent?(startEvent)
+            onGrokDesktopEvent?(startEvent)
+        }
 
         if session.phase == .waitingForApproval, let request = session.permissionRequest {
             onGrokDesktopEvent?(

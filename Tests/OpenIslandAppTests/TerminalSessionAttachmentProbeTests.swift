@@ -922,6 +922,78 @@ struct TerminalSessionAttachmentProbeTests {
         #expect(updates["older-shell-session"] == .detached)
     }
 
+    @Test
+    func nonTerminalDesktopSessionsRemainAuthoritativeWhenTerminalProbesUnavailable() {
+        let now = Date(timeIntervalSince1970: 1_000)
+        let probe = TerminalSessionAttachmentProbe()
+
+        var codexDesktop = AgentSession(
+            id: "codex-desktop-1",
+            title: "Codex · repo",
+            tool: .codex,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Working",
+            updatedAt: now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Codex.app",
+                workspaceName: "repo",
+                paneTitle: "Task"
+            )
+        )
+        codexDesktop.isCodexAppSession = true
+
+        var grokDesktop = AgentSession(
+            id: "grok-desktop-1",
+            title: "Grok · repo",
+            tool: .grokBuild,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Working",
+            updatedAt: now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Grok.app",
+                workspaceName: "repo",
+                paneTitle: "Chat"
+            )
+        )
+        grokDesktop.isGrokAppSession = true
+
+        let antigravitySession = AgentSession(
+            id: "ag-1",
+            title: "Antigravity · repo",
+            tool: .antigravity,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Working",
+            updatedAt: now,
+            jumpTarget: JumpTarget(
+                terminalApp: "Antigravity",
+                workspaceName: "repo",
+                paneTitle: "Agent"
+            )
+        )
+
+        let sessions = [codexDesktop, grokDesktop, antigravitySession]
+        #expect(!TerminalSessionAttachmentProbe.requiresGhosttyProbe(for: sessions))
+        #expect(!TerminalSessionAttachmentProbe.requiresTerminalProbe(for: sessions))
+        #expect(!TerminalSessionAttachmentProbe.requiresITermProbe(for: sessions))
+
+        let report = probe.sessionResolutionReport(
+            for: sessions,
+            ghosttyAvailability: .unavailable(appIsRunning: true),
+            terminalAvailability: .unavailable(appIsRunning: true),
+            itermAvailability: .unavailable(appIsRunning: true),
+            allowRecentAttachmentGrace: false,
+            now: now
+        )
+
+        #expect(report.isAuthoritative == true)
+    }
+
     private func ghosttySession(
         id: String,
         updatedAt: Date,
