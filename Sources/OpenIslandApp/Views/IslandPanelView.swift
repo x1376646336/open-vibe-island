@@ -292,6 +292,7 @@ struct IslandPanelView: View {
         let physicalNotchWidth: CGFloat = targetOverlayScreen?.notchSize.width ?? 180
         return V6ClosedPill(
             mode: model.islandClosedMode,
+            indicatorStyle: model.islandClosedIndicatorStyle,
             label: layout == .external ? model.islandClosedLabel() : nil,
             rightSlot: model.islandClosedRightSlotContent(),
             layout: layout,

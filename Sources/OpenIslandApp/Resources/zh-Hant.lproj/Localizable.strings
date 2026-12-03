@@ -71,6 +71,10 @@
 "settings.appearance.background.note" = "純黑讓 Island 與 MacBook 的實體凹槽融為一體。";
 "settings.appearance.background.graphite" = "石墨";
 "settings.appearance.background.black" = "純黑";
+"settings.appearance.closedIndicator.title" = "04 · 狀態動效";
+"settings.appearance.closedIndicator.note" = "收起狀態下島左側顯示的狀態動效圖示。";
+"settings.appearance.closedIndicator.pixelOx" = "小牛敲程式碼";
+"settings.appearance.closedIndicator.bars" = "波形直條";
 "settings.appearance.notchPart.title" = "凹槽";
 "settings.appearance.sessionListPart.title" = "會話列表";
 "settings.appearance.sessionPreview" = "預覽";

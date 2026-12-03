@@ -55,7 +55,17 @@ enum IslandAppearanceDisplayProfile: String, CaseIterable, Identifiable, Sendabl
     var id: String { rawValue }
 }
 
+/// Which left-slot status indicator the closed island displays (`pixelOx` workstation
+/// sprite animation or classic `bars` equalizer).
+enum IslandClosedIndicatorStyle: String, CaseIterable, Identifiable, Sendable {
+    case pixelOx
+    case bars
+
+    var id: String { rawValue }
+}
+
 struct IslandAppearancePreferences: Equatable, Sendable {
+    var closedIndicatorStyle: IslandClosedIndicatorStyle = .pixelOx
     var rightSlot: IslandRightSlot = .count
     var centerLabel: IslandCenterLabel = .agentAction
     var usageDisplay: IslandUsageDisplay = .compact

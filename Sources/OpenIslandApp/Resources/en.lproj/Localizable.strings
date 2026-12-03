@@ -71,6 +71,10 @@
 "settings.appearance.background.note" = "Pure black blends the island into the MacBook's physical notch.";
 "settings.appearance.background.graphite" = "Graphite";
 "settings.appearance.background.black" = "Pure black";
+"settings.appearance.closedIndicator.title" = "04 · Status glyph";
+"settings.appearance.closedIndicator.note" = "Left-side animated status icon when the island is collapsed.";
+"settings.appearance.closedIndicator.pixelOx" = "Coding Ox";
+"settings.appearance.closedIndicator.bars" = "Waveform bars";
 "settings.appearance.notchPart.title" = "Notch";
 "settings.appearance.sessionListPart.title" = "Session list";
 "settings.appearance.sessionPreview" = "Preview";

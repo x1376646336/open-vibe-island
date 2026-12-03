@@ -127,6 +127,7 @@ struct AppearanceSettingsPane: View {
             rightSlotSection
             centerLabelSection
             backgroundSection
+            closedIndicatorSection
         }
     }
 
@@ -167,6 +168,7 @@ struct AppearanceSettingsPane: View {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
                 IslandPreviewPill(
                     mode: previewMode,
+                    indicatorStyle: editingPreferences.closedIndicatorStyle,
                     label: previewLabel,
                     rightSlot: previewRightContent,
                     layout: previewLayout,
@@ -227,6 +229,7 @@ struct AppearanceSettingsPane: View {
                 sections: previewSessionSections,
                 showsSections: editingPreferences.sessionGroup != .none,
                 indicator: editingPreferences.sessionStateIndicator,
+                closedIndicatorStyle: editingPreferences.closedIndicatorStyle,
                 profile: editingProfile,
                 background: editingPreferences.background.color,
                 lang: lang
@@ -357,6 +360,41 @@ struct AppearanceSettingsPane: View {
         switch option {
         case .graphite: lang.t("settings.appearance.background.graphite")
         case .black:    lang.t("settings.appearance.background.black")
+        }
+    }
+
+    // MARK: - 04 · Closed indicator
+
+    @ViewBuilder
+    private var closedIndicatorSection: some View {
+        sectionHeader(
+            title: lang.t("settings.appearance.closedIndicator.title"),
+            note: lang.t("settings.appearance.closedIndicator.note")
+        )
+
+        HStack(spacing: 12) {
+            ForEach(IslandClosedIndicatorStyle.allCases) { option in
+                optionCard(
+                    selected: editingPreferences.closedIndicatorStyle == option,
+                    title: title(for: option)
+                ) {
+                    model.updateAppearancePreferences(for: editingProfile) { $0.closedIndicatorStyle = option }
+                } icon: {
+                    ClosedStatusIndicator(
+                        mode: .running,
+                        style: option,
+                        boxSize: CGSize(width: 44, height: 32)
+                    )
+                    .frame(width: 44, height: 32)
+                }
+            }
+        }
+    }
+
+    private func title(for option: IslandClosedIndicatorStyle) -> String {
+        switch option {
+        case .pixelOx: lang.t("settings.appearance.closedIndicator.pixelOx")
+        case .bars:    lang.t("settings.appearance.closedIndicator.bars")
         }
     }
 
@@ -927,6 +965,7 @@ private struct SessionListPanelPreview: View {
     let sections: [AppearanceSessionPreviewSection]
     let showsSections: Bool
     let indicator: IslandSessionStateIndicator
+    let closedIndicatorStyle: IslandClosedIndicatorStyle
     let profile: IslandAppearanceDisplayProfile
     let background: Color
     let lang: LanguageManager
@@ -991,8 +1030,12 @@ private struct SessionListPanelPreview: View {
 
     private var panelHead: some View {
         HStack(spacing: 8) {
-            UnifiedBars(mode: .waiting, size: 22)
-                .frame(width: 24, height: 24)
+            ClosedStatusIndicator(
+                mode: .waiting,
+                style: closedIndicatorStyle,
+                boxSize: CGSize(width: 24, height: 22)
+            )
+            .frame(width: 24, height: 24)
 
             Text(lang.t("island.sessionList.title").uppercased())
                 .font(.system(size: 10.5, weight: .semibold, design: .monospaced))

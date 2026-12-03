@@ -244,6 +244,7 @@ struct V6ClosedPill: View {
     private static let macbookMinimumWidth: CGFloat = 70
 
     var mode: UnifiedBars.Mode
+    var indicatorStyle: IslandClosedIndicatorStyle = .pixelOx
     var label: String?          // suppressed automatically in MacBook layout
     var rightSlot: IslandRightSlotContent?
     var layout: V6ClosedLayout
@@ -317,8 +318,12 @@ struct V6ClosedPill: View {
                 .fill(background)
 
             HStack(spacing: 0) {
-                UnifiedBars(mode: mode, size: 24)
-                    .frame(width: glyphW, height: 24)
+                ClosedStatusIndicator(
+                    mode: mode,
+                    style: indicatorStyle,
+                    boxSize: CGSize(width: glyphW, height: 24)
+                )
+                .frame(width: glyphW, height: 24)
 
                 if let label {
                     V6CenterLabelView(text: label)
@@ -342,6 +347,7 @@ struct V6ClosedPill: View {
                 AnyHashable(label ?? ""),
                 AnyHashable(rightSlot.map(RightSlotKey.init) ?? .none),
                 AnyHashable(mode),
+                AnyHashable(indicatorStyle),
             ])
         )
     }
@@ -359,10 +365,13 @@ struct V6ClosedPill: View {
             .fill(background)
 
             HStack(spacing: 0) {
-                UnifiedBars(mode: mode, size: barSize)
-                    .frame(width: barSize, height: barSize)
-                    .frame(width: Self.macbookWingBodyWidth, height: height)
-                    .padding(.leading, Self.macbookTopCornerRadius)
+                ClosedStatusIndicator(
+                    mode: mode,
+                    style: indicatorStyle,
+                    boxSize: CGSize(width: Self.macbookWingBodyWidth - 3, height: barSize)
+                )
+                .frame(width: Self.macbookWingBodyWidth, height: height)
+                .padding(.leading, Self.macbookTopCornerRadius)
 
                 Spacer(minLength: 0)
 
@@ -400,6 +409,7 @@ private enum RightSlotKey: Hashable {
 /// preview stage. Parameters match what the tab exposes.
 struct IslandPreviewPill: View {
     let mode: UnifiedBars.Mode
+    var indicatorStyle: IslandClosedIndicatorStyle = .pixelOx
     let label: String?
     let rightSlot: IslandRightSlotContent?
     let layout: V6ClosedLayout
@@ -410,6 +420,7 @@ struct IslandPreviewPill: View {
     var body: some View {
         V6ClosedPill(
             mode: mode,
+            indicatorStyle: indicatorStyle,
             label: label,
             rightSlot: rightSlot,
             layout: layout,

@@ -71,6 +71,10 @@
 "settings.appearance.background.note" = "纯黑让 Island 与 MacBook 的物理刘海融为一体。";
 "settings.appearance.background.graphite" = "石墨";
 "settings.appearance.background.black" = "纯黑";
+"settings.appearance.closedIndicator.title" = "04 · 状态动效";
+"settings.appearance.closedIndicator.note" = "收起状态下岛左侧显示的状态动效图标。";
+"settings.appearance.closedIndicator.pixelOx" = "小牛敲代码";
+"settings.appearance.closedIndicator.bars" = "波形竖条";
 "settings.appearance.notchPart.title" = "刘海";
 "settings.appearance.sessionListPart.title" = "会话列表";
 "settings.appearance.sessionPreview" = "预览";

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import OpenIslandApp
@@ -91,5 +92,28 @@ struct PerformancePolicyTests {
             presence: .inactive,
             isActionable: true
         ) == 1.0 / 15.0)
+    }
+
+    @Test
+    func pixelOxIndicatorUsesCoreAnimationAndRendersExpectedFrameCounts() {
+        for mode in PixelOxIndicator.Mode.allCases {
+            #expect(mode.timelineInterval == nil)
+            #expect(mode.usesLayerAnimation)
+        }
+
+        let runningFrames = PixelOxIndicator.frames(for: .running)
+        let waitingFrames = PixelOxIndicator.frames(for: .waiting)
+        let idleFrames = PixelOxIndicator.frames(for: .idle)
+        let completedFrames = PixelOxIndicator.frames(for: .completed)
+
+        #expect(runningFrames.count == 8)
+        #expect(waitingFrames.count == 6)
+        #expect(idleFrames.count == 3)
+        #expect(completedFrames.count == 2)
+
+        for frame in runningFrames + waitingFrames + idleFrames + completedFrames {
+            #expect(frame.width == PixelOxIndicator.spriteWidth)
+            #expect(frame.height == PixelOxIndicator.spriteHeight)
+        }
     }
 }

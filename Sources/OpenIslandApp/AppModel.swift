@@ -441,6 +441,11 @@ final class AppModel {
         set { updateAppearancePreferences(for: activeAppearanceProfile) { $0.background = newValue } }
     }
 
+    var islandClosedIndicatorStyle: IslandClosedIndicatorStyle {
+        get { appearancePreferences(for: activeAppearanceProfile).closedIndicatorStyle }
+        set { updateAppearancePreferences(for: activeAppearanceProfile) { $0.closedIndicatorStyle = newValue } }
+    }
+
     @ObservationIgnored
     var openSettingsWindow: (() -> Void)?
 
@@ -491,6 +496,7 @@ final class AppModel {
         defaults.set(preferences.sessionSort.rawValue, forKey: Self.appearanceDefaultsKey(profile, "sessionSort"))
         defaults.set(preferences.completedStaleThreshold.rawValue, forKey: Self.appearanceDefaultsKey(profile, "completedStaleThreshold"))
         defaults.set(preferences.background.rawValue, forKey: Self.appearanceDefaultsKey(profile, "background"))
+        defaults.set(preferences.closedIndicatorStyle.rawValue, forKey: Self.appearanceDefaultsKey(profile, "closedIndicator"))
     }
 
     // MARK: - Watch Notification
@@ -611,6 +617,10 @@ final class AppModel {
     private static func loadAppearancePreferences(for profile: IslandAppearanceDisplayProfile) -> IslandAppearancePreferences {
         let defaults = UserDefaults.standard
         return IslandAppearancePreferences(
+            closedIndicatorStyle: IslandClosedIndicatorStyle(
+                rawValue: defaults.string(forKey: appearanceDefaultsKey(profile, "closedIndicator"))
+                    ?? ""
+            ) ?? .pixelOx,
             rightSlot: IslandRightSlot(
                 rawValue: defaults.string(forKey: appearanceDefaultsKey(profile, "rightSlot"))
                     ?? defaults.string(forKey: islandRightSlotDefaultsKey)

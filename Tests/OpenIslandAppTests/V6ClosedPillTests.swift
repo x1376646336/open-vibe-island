@@ -56,4 +56,41 @@ struct V6ClosedPillTests {
         #expect(V6RightSlotView.intrinsicWidth(of: .agents(eightAgents), compact: true) <= V6ClosedPill.macbookWingBodyWidth)
         #expect(V6RightSlotView.intrinsicWidth(of: .agents(nineAgents), compact: true) <= V6ClosedPill.macbookWingBodyWidth)
     }
+
+    @Test
+    @MainActor
+    func pixelOxIndicatorPreservesClosedPillAndMacBookNotchGeometry() {
+        let macbookOx = V6ClosedPill(
+            mode: .running,
+            indicatorStyle: .pixelOx,
+            label: nil,
+            rightSlot: .count(2),
+            layout: .macbook,
+            height: 32,
+            physicalNotchWidth: 185
+        )
+        let macbookBars = V6ClosedPill(
+            mode: .running,
+            indicatorStyle: .bars,
+            label: nil,
+            rightSlot: .count(2),
+            layout: .macbook,
+            height: 32,
+            physicalNotchWidth: 185
+        )
+        let externalOx = V6ClosedPill(
+            mode: .waiting,
+            indicatorStyle: .pixelOx,
+            label: nil,
+            rightSlot: nil,
+            layout: .external,
+            height: 32
+        )
+
+        #expect(macbookOx.resolvedWidth == macbookBars.resolvedWidth)
+        #expect(macbookOx.resolvedHeight == macbookBars.resolvedHeight)
+        #expect(macbookOx.resolvedCornerRadius == macbookBars.resolvedCornerRadius)
+        #expect(externalOx.resolvedWidth == 70)
+        #expect(externalOx.resolvedHeight == 32)
+    }
 }
