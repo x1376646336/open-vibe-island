@@ -86,9 +86,14 @@ struct UnifiedBars: View {
         }
 
         func update(mode: Mode, tint: NSColor) {
+            let changed = self.mode != mode || tintColor != tint
             self.mode = mode
             tintColor = tint
+            guard changed else { return }
             needsLayout = true
+            // Bounds often stay the same across idle→running, so AppKit will
+            // not call `layout()` until the next mouse-driven pass.
+            layoutSubtreeIfNeeded()
         }
 
         override func layout() {

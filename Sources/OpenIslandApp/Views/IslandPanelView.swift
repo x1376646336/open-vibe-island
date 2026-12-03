@@ -283,10 +283,10 @@ struct IslandPanelView: View {
     // MARK: - v6 closed surface
 
     /// Closed island per v6 spec. Renders the flat-top pill with the
-    /// UnifiedBars glyph, respecting the user's right-slot / center-label
-    /// preferences. AppModel is @Observable so any change to sessions /
-    /// preferences re-renders this automatically; UnifiedBars runs its own
-    /// TimelineView internally for bar animation.
+    /// status glyph, respecting the user's right-slot / center-label
+    /// preferences. Phase changes that do not resize the pill are flushed by
+    /// `OverlayPanelController.revealModelChange()` because this panel ignores
+    /// mouse events while closed.
     private var closedPill: V6ClosedPill {
         let layout: V6ClosedLayout = isExternalDisplayPlacement ? .external : .macbook
         let physicalNotchWidth: CGFloat = targetOverlayScreen?.notchSize.width ?? 180

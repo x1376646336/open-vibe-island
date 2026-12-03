@@ -116,6 +116,9 @@ struct PixelOxIndicator: View {
             if modeChanged {
                 configureAnimation()
                 needsLayout = true
+                // The closed pill does not resize between idle and running, so
+                // AppKit will not layout this view until the next mouse event.
+                layoutSubtreeIfNeeded()
             }
         }
 

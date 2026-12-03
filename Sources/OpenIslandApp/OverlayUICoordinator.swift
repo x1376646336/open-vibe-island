@@ -311,6 +311,13 @@ final class OverlayUICoordinator {
         refreshOverlayPlacement()
     }
 
+    /// Paints a session-phase change on the closed island. Placement refresh
+    /// skips `setFrame` when the pill size is unchanged, and the closed panel
+    /// does not receive the mouse events that would otherwise flush SwiftUI.
+    func revealClosedIslandModelChange() {
+        overlayPanelController.revealModelChange()
+    }
+
     // MARK: - Pointer tracking
 
     var shouldAutoCollapseOnMouseLeave: Bool {

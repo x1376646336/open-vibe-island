@@ -557,7 +557,7 @@ Google Antigravity (Antigravity 2.0 Desktop, Antigravity IDE, and `agy` CLI) loa
 ### Lifecycle / liveness notes
 
 - Antigravity hooks run synchronously, so managed entries use a 10 s hook timeout and an 8 s bridge client timeout (fail-open).
-- Antigravity does not emit a `SessionEnd` hook. Terminal `agy` CLI sessions stay alive via process discovery (`agy`). TTY-less Antigravity Desktop sessions stay listed while `com.google.antigravity` is running. Recent chats are also read from `~/.gemini/antigravity/conversation_summaries.db`, so an already-open conversation appears even when hooks have not fired yet.
+- Antigravity does not emit a `SessionEnd` hook. Terminal `agy` CLI sessions stay alive via process discovery (`agy`). TTY-less Antigravity Desktop sessions stay listed while `com.google.antigravity` is running. Recent chats are also read from `~/.gemini/antigravity/conversation_summaries.db`, so an already-open conversation appears even when hooks have not fired yet. While Antigravity is open, that index is polled about once a second on a latency-critical timer, and a conversation database that is still being written counts as running even if the summary row is still `IDLE`. The closed island repaints that phase change without waiting for a pointer event.
 
 ### Install / uninstall
 

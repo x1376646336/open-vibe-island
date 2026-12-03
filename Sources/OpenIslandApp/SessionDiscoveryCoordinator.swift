@@ -80,6 +80,9 @@ final class SessionDiscoveryCoordinator {
     private let antigravityConversationDiscovery = AntigravityConversationDiscovery()
 
     @ObservationIgnored
+    private var antigravityStatusMonitor: AntigravityStatusMonitor?
+
+    @ObservationIgnored
     private var grokWatchTargetsByID: [String: GrokDesktopWatchTarget] = [:]
 
     private struct KnownGrokDesktopState: Equatable {
@@ -662,9 +665,30 @@ final class SessionDiscoveryCoordinator {
         }
     }
 
+    /// Keeps a latency-critical watcher alive while Antigravity is open, and
+    /// stops it after the app quits so the activity token is released.
+    func syncAntigravityStatusMonitor(isAppRunning: Bool) {
+        if isAppRunning {
+            guard antigravityStatusMonitor == nil else { return }
+            let monitor = AntigravityStatusMonitor(discovery: antigravityConversationDiscovery)
+            monitor.onSessions = { [weak self] sessions in
+                Task { @MainActor [weak self] in
+                    self?.applyAntigravityDiscovery(sessions)
+                }
+            }
+            monitor.start()
+            antigravityStatusMonitor = monitor
+        } else if antigravityStatusMonitor != nil {
+            antigravityStatusMonitor?.stop()
+            antigravityStatusMonitor = nil
+        }
+    }
+
     /// Periodic Antigravity maintenance: surface recent desktop chats from the
     /// local summary database while the app is open. Hooks still own live
-    /// notifications; this scan only merges rows.
+    /// notifications; this scan only merges rows. Live phase updates also come
+    /// from `AntigravityStatusMonitor`, which is not tied to the coalesced
+    /// process-monitor sleep.
     func maintainAntigravitySessionsIfNeeded() {
         let now = Date.now
         guard now.timeIntervalSince(lastAntigravityMaintenanceDate) >= Self.antigravityRescanInterval else {

@@ -143,6 +143,14 @@ struct AntigravityProcessLivenessTests {
 
         coordinator.applyAntigravityDiscovery([session], isAntigravityAppRunning: true)
         #expect(state.sessions.map(\.id) == ["conv-1"])
+
+        var running = session
+        running.phase = .running
+        running.updatedAt = session.updatedAt.addingTimeInterval(5)
+        running.summary = "Still working"
+        coordinator.applyAntigravityDiscovery([running], isAntigravityAppRunning: true)
+        #expect(state.session(id: "conv-1")?.phase == .running)
+        #expect(state.session(id: "conv-1")?.summary == "Still working")
     }
 
     @Test

@@ -47,6 +47,53 @@ struct AntigravityConversationDiscoveryTests {
         #expect(idle.summary == "数字孪生")
     }
 
+    @Test
+    func statusTreatsRunningAndBusyAsActive() {
+        #expect(AntigravityConversationDiscovery.statusIsActive("CASCADE_RUN_STATUS_RUNNING"))
+        #expect(AntigravityConversationDiscovery.statusIsActive("CASCADE_RUN_STATUS_BUSY"))
+        #expect(!AntigravityConversationDiscovery.statusIsActive("CASCADE_RUN_STATUS_IDLE"))
+    }
+
+    @Test
+    func recentConversationWriteCountsAsRunningWhileSummaryStaysIdle() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("antigravity-live-write-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let databaseURL = root.appendingPathComponent("conversation_summaries.db")
+        try createSummaryDatabase(at: databaseURL)
+
+        let conversations = root.appendingPathComponent("conversations", isDirectory: true)
+        try FileManager.default.createDirectory(at: conversations, withIntermediateDirectories: true)
+        let conversationFile = conversations.appendingPathComponent("conv-idle.db")
+        try Data("live".utf8).write(to: conversationFile)
+
+        let now = AntigravityConversationDiscovery.parseTimestamp("2026-12-03 08:10:00+00:00")!
+        let liveWrite = now.addingTimeInterval(-2)
+        try FileManager.default.setAttributes(
+            [.modificationDate: liveWrite],
+            ofItemAtPath: conversationFile.path
+        )
+
+        let sessions = AntigravityConversationDiscovery(
+            databaseURL: databaseURL,
+            conversationsDirectory: conversations
+        ).discoverRecentSessions(within: 86_400, now: now)
+
+        let live = try #require(sessions.first { $0.id == "conv-idle" })
+        #expect(live.phase == .running)
+        #expect(abs(live.updatedAt.timeIntervalSince(liveWrite)) < 1)
+
+        let staleWrite = now.addingTimeInterval(-(AntigravityConversationDiscovery.activeWriteWindow + 5))
+        #expect(
+            !AntigravityConversationDiscovery.isLiveConversationWrite(
+                summaryUpdatedAt: now.addingTimeInterval(-3_600),
+                conversationModifiedAt: staleWrite,
+                now: now
+            )
+        )
+    }
+
     private func createSummaryDatabase(at url: URL) throws {
         var db: OpaquePointer?
         guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {

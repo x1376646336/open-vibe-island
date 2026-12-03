@@ -10,16 +10,30 @@ import SQLite3
 public struct AntigravityConversationDiscovery: Sendable {
     public static let defaultCutoffInterval: TimeInterval = 86_400
     public static let defaultResultLimit = 40
+    /// A conversation database that is still being written means the cascade is
+    /// active, even when `conversation_summaries.status` has not flipped yet.
+    public static let activeWriteWindow: TimeInterval = 12
 
     public static var defaultDatabaseURL: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(".gemini/antigravity/conversation_summaries.db")
     }
 
-    public let databaseURL: URL
+    public static var defaultConversationsDirectory: URL {
+        defaultDatabaseURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("conversations", isDirectory: true)
+    }
 
-    public init(databaseURL: URL = AntigravityConversationDiscovery.defaultDatabaseURL) {
+    public let databaseURL: URL
+    public let conversationsDirectory: URL
+
+    public init(
+        databaseURL: URL = AntigravityConversationDiscovery.defaultDatabaseURL,
+        conversationsDirectory: URL = AntigravityConversationDiscovery.defaultConversationsDirectory
+    ) {
         self.databaseURL = databaseURL
+        self.conversationsDirectory = conversationsDirectory
     }
 
     public func discoverRecentSessions(
@@ -33,8 +47,32 @@ public struct AntigravityConversationDiscovery: Sendable {
             guard let updatedAt = Self.parseTimestamp(row.lastModified), updatedAt >= cutoff else {
                 return nil
             }
-            return Self.session(from: row, updatedAt: updatedAt)
+            return Self.session(
+                from: row,
+                updatedAt: updatedAt,
+                conversationModifiedAt: conversationModifiedAt(for: row.conversationID),
+                now: now
+            )
         }
+    }
+
+    /// True when the per-conversation database was written after the summary
+    /// row and is still inside the live window. Antigravity can keep
+    /// `CASCADE_RUN_STATUS_IDLE` until its own window is interacted with.
+    public static func isLiveConversationWrite(
+        summaryUpdatedAt: Date,
+        conversationModifiedAt: Date?,
+        now: Date,
+        window: TimeInterval = AntigravityConversationDiscovery.activeWriteWindow
+    ) -> Bool {
+        guard let conversationModifiedAt else { return false }
+        guard now.timeIntervalSince(conversationModifiedAt) <= window else { return false }
+        return conversationModifiedAt > summaryUpdatedAt.addingTimeInterval(1)
+    }
+
+    public static func statusIsActive(_ status: String) -> Bool {
+        let normalized = status.uppercased()
+        return normalized.contains("RUNNING") || normalized.contains("BUSY")
     }
 
     static func parseTimestamp(_ raw: String) -> Date? {
@@ -118,10 +156,30 @@ public struct AntigravityConversationDiscovery: Sendable {
         return rows
     }
 
-    private static func session(from row: SummaryRow, updatedAt: Date) -> AgentSession {
+    private func conversationModifiedAt(for conversationID: String) -> Date? {
+        let url = conversationsDirectory.appendingPathComponent("\(conversationID).db")
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+        return values?.contentModificationDate
+    }
+
+    private static func session(
+        from row: SummaryRow,
+        updatedAt: Date,
+        conversationModifiedAt: Date?,
+        now: Date
+    ) -> AgentSession {
         let workspacePath = firstWorkspacePath(from: row.workspaceURIs)
         let workspaceName = workspacePath.map(WorkspaceNameResolver.workspaceName(for:)) ?? "Workspace"
-        let isRunning = row.notFullyIdle || row.status.uppercased().contains("RUNNING")
+        let summarySaysRunning = row.notFullyIdle || statusIsActive(row.status)
+        let fileSaysRunning = isLiveConversationWrite(
+            summaryUpdatedAt: updatedAt,
+            conversationModifiedAt: conversationModifiedAt,
+            now: now
+        )
+        let isRunning = summarySaysRunning || fileSaysRunning
+        let effectiveUpdatedAt = fileSaysRunning
+            ? max(updatedAt, conversationModifiedAt ?? updatedAt)
+            : updatedAt
         let preview = clipped(row.preview)
         let conversationTitle = clipped(row.title)
         let summary = preview
@@ -137,7 +195,7 @@ public struct AntigravityConversationDiscovery: Sendable {
             origin: .live,
             phase: isRunning ? .running : .completed,
             summary: summary,
-            updatedAt: updatedAt,
+            updatedAt: effectiveUpdatedAt,
             jumpTarget: JumpTarget(
                 terminalApp: "Antigravity",
                 workspaceName: workspaceName,

@@ -53,9 +53,12 @@ final class AppModel {
             _cachedSessionBuckets = nil
             pruneAgentsGridObservationTicketsIfNeeded()
             bridgeServer.updateStateSnapshot(state)
+            publishClosedIslandIfPhaseChanged()
         }
     }
     @ObservationIgnored private var _cachedSessionBuckets: (primary: [AgentSession], overflow: [AgentSession])?
+    @ObservationIgnored private var renderedPhaseSignature = ""
+    @ObservationIgnored private var closedIslandRevealTask: Task<Void, Never>?
 
     /// Monotonic ticket assigned the first time a session ID shows up in the
     /// closed-island's right-slot surfaced set. Drives the grid's display
@@ -825,8 +828,11 @@ final class AppModel {
         monitoring.onGrokAppMaintenanceTick = { [weak self] in
             self?.discovery.maintainGrokAppSessionsIfNeeded()
         }
-        monitoring.onAntigravityAppMaintenanceTick = { [weak self] in
-            self?.discovery.maintainAntigravitySessionsIfNeeded()
+        monitoring.onAntigravityAppMaintenanceTick = { [weak self] isRunning in
+            self?.discovery.syncAntigravityStatusMonitor(isAppRunning: isRunning)
+            if isRunning {
+                self?.discovery.maintainAntigravitySessionsIfNeeded()
+            }
         }
         refreshOverlayDisplayConfiguration()
         hasFinishedInit = true
@@ -1230,6 +1236,7 @@ final class AppModel {
         }
         refreshOverlayDisplayConfiguration()
         ensureOverlayPanel()
+        overlay.revealClosedIslandModelChange()
         if shouldPerformBootAnimation {
             performBootAnimation()
         }
@@ -2038,6 +2045,26 @@ final class AppModel {
         // Reconcile attachments and start monitoring (requires sessions to be loaded).
         monitoring.reconcileSessionAttachments()
         monitoring.startMonitoringIfNeeded()
+        discovery.syncAntigravityStatusMonitor(
+            isAppRunning: ProcessMonitoringCoordinator.isAntigravityAppRunning()
+        )
+    }
+
+    /// The closed panel ignores mouse events, so a phase flip that does not
+    /// resize the pill can stay unpainted until the next hover. Schedule the
+    /// flush after the current turn so it is not nested inside a SwiftUI update.
+    private func publishClosedIslandIfPhaseChanged() {
+        guard hasFinishedInit else { return }
+        let signature = state.sessions
+            .map { "\($0.id)|\($0.phase.rawValue)|\($0.isSessionEnded)" }
+            .sorted()
+            .joined(separator: "\n")
+        guard signature != renderedPhaseSignature else { return }
+        renderedPhaseSignature = signature
+        closedIslandRevealTask?.cancel()
+        closedIslandRevealTask = Task { @MainActor [weak self] in
+            self?.overlay.revealClosedIslandModelChange()
+        }
     }
 
 

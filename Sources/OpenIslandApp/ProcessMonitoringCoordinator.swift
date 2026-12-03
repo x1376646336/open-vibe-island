@@ -63,7 +63,7 @@ final class ProcessMonitoringCoordinator {
 
     /// Fires on each monitor tick while Antigravity is running (every ~2s).
     @ObservationIgnored
-    var onAntigravityAppMaintenanceTick: (() -> Void)?
+    var onAntigravityAppMaintenanceTick: ((Bool) -> Void)?
 
     @ObservationIgnored
     let activeAgentProcessDiscovery = ActiveAgentProcessDiscovery()
@@ -216,9 +216,7 @@ final class ProcessMonitoringCoordinator {
                     if isGrokAppRunning {
                         self.onGrokAppMaintenanceTick?()
                     }
-                    if Self.isAntigravityAppRunning() {
-                        self.onAntigravityAppMaintenanceTick?()
-                    }
+                    self.onAntigravityAppMaintenanceTick?(Self.isAntigravityAppRunning())
 
                     let pollInterval = Self.monitoringPollInterval(
                         isResolvingInitialLiveSessions: self.isResolvingInitialLiveSessions,
@@ -235,9 +233,7 @@ final class ProcessMonitoringCoordinator {
                     if isGrokAppRunning {
                         self.onGrokAppMaintenanceTick?()
                     }
-                    if Self.isAntigravityAppRunning() {
-                        self.onAntigravityAppMaintenanceTick?()
-                    }
+                    self.onAntigravityAppMaintenanceTick?(Self.isAntigravityAppRunning())
                     hadTrackedLiveSessions = hasTrackedLiveSessions
                 }
 

@@ -103,6 +103,32 @@ final class OverlayPanelController {
         return positionPanel(panel, preferredScreenID: preferredScreenID, animated: true)
     }
 
+    /// Forces the closed hosting view to read the latest session phase.
+    ///
+    /// The closed `NotchPanel` sets `ignoresMouseEvents`, so AppKit can hold
+    /// the previous SwiftUI render until the next pointer event. Antigravity
+    /// idle→running does not change the pill width, so `setFrame(display:)`
+    /// is also skipped. Reassigning the same root view while closed is what
+    /// makes the glyph update without a hover.
+    func revealModelChange() {
+        guard let panel, panel.isVisible, let contentView = panel.contentView else {
+            return
+        }
+
+        contentView.needsLayout = true
+        contentView.needsDisplay = true
+        contentView.layoutSubtreeIfNeeded()
+        panel.displayIfNeeded()
+
+        guard panel.ignoresMouseEvents,
+              let hosting = contentView as? NotchHostingView<IslandPanelView> else {
+            return
+        }
+
+        let root = hosting.rootView
+        hosting.rootView = root
+    }
+
     func placementDiagnostics(preferredScreenID: String?) -> OverlayPlacementDiagnostics? {
         let panelSize = panel?.frame.size ?? OverlayDisplayResolver.defaultPanelSize
         return OverlayDisplayResolver.diagnostics(preferredScreenID: preferredScreenID, panelSize: panelSize)
