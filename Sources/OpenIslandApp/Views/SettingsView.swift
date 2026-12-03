@@ -354,7 +354,7 @@ struct SoundSettingsPane: View {
             }
 
             Section(lang.t("settings.sound.selectSound")) {
-                List(availableSystemSounds, id: \.self) { name in
+                ForEach(availableSystemSounds, id: \.self) { name in
                     Button {
                         model.selectedSoundName = name
                         NotificationSoundService.play(name)
@@ -381,6 +381,7 @@ struct SoundSettingsPane: View {
 
     private func themePreviewButton(title: String, event: NotificationSoundEvent) -> some View {
         Button {
+            model.selectedSoundName = NotificationSoundService.pixelOxSoundName
             NotificationSoundService.play(
                 event: event,
                 soundName: NotificationSoundService.pixelOxSoundName

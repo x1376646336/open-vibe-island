@@ -59,6 +59,7 @@ final class AppModel {
     @ObservationIgnored private var _cachedSessionBuckets: (primary: [AgentSession], overflow: [AgentSession])?
     @ObservationIgnored private var renderedPhaseSignature = ""
     @ObservationIgnored private var closedIslandRevealTask: Task<Void, Never>?
+    @ObservationIgnored private var lastObservedClosedMode: UnifiedBars.Mode?
 
     /// Monotonic ticket assigned the first time a session ID shows up in the
     /// closed-island's right-slot surfaced set. Drives the grid's display
@@ -692,6 +693,7 @@ final class AppModel {
             Self.suppressFrontmostNotificationsDefaultsKey: true,
         ])
         isSoundMuted = UserDefaults.standard.bool(forKey: Self.soundMutedDefaultsKey)
+        NotificationSoundService.applyDefaultThemeMigrationIfNeeded()
         selectedSoundName = NotificationSoundService.selectedSoundName
         isStartSoundEnabled = NotificationSoundService.isStartSoundEnabled
         showDockIcon = UserDefaults.standard.bool(forKey: Self.showDockIconDefaultsKey)
@@ -1662,14 +1664,12 @@ final class AppModel {
         if ingress == .desktopStream {
             discovery.noteGrokDesktopTrackedEvent(event)
         }
-        let previousClosedMode = islandClosedMode
         state.apply(event)
         reconcileIslandSurfaceAfterStateChange()
         if ingress == .bridge || ingress == .desktopStream {
             monitoring.markSessionAttached(for: event)
             monitoring.markSessionProcessAlive(for: event)
         }
-        playStartSoundIfNeeded(from: previousClosedMode, to: islandClosedMode)
         synchronizeSelection()
         discovery.refreshCodexRolloutTracking()
         discovery.refreshGrokDesktopTracking()
@@ -2055,6 +2055,11 @@ final class AppModel {
     /// flush after the current turn so it is not nested inside a SwiftUI update.
     private func publishClosedIslandIfPhaseChanged() {
         guard hasFinishedInit else { return }
+        let currentClosedMode = islandClosedMode
+        let previousClosedMode = lastObservedClosedMode ?? currentClosedMode
+        lastObservedClosedMode = currentClosedMode
+        playStartSoundIfNeeded(from: previousClosedMode, to: currentClosedMode)
+
         let signature = state.sessions
             .map { "\($0.id)|\($0.phase.rawValue)|\($0.isProcessAlive)|\($0.isSessionEnded)" }
             .sorted()

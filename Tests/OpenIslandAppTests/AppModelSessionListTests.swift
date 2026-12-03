@@ -33,6 +33,7 @@ struct AppModelSessionListTests {
             "overlay.sound.muted",
             "notification.sound.name",
             "notification.sound.startEnabled",
+            "notification.sound.pixelOxDefaultMigratedV1",
         ].forEach(UserDefaults.standard.removeObject(forKey:))
     }
 
@@ -1717,9 +1718,18 @@ struct AppModelSessionListTests {
     func pixelOxWarmSoundPackIsDefaultAndRoutesEventAudio() {
         #expect(NotificationSoundService.defaultSoundName == NotificationSoundService.pixelOxSoundName)
 
+        // Simulate a user upgrading with a legacy persisted system sound.
+        UserDefaults.standard.set("Sosumi", forKey: "notification.sound.name")
         let model = AppModel()
         #expect(model.selectedSoundName == NotificationSoundService.pixelOxSoundName)
-        #expect(!model.isStartSoundEnabled)
+        #expect(model.isStartSoundEnabled)
+
+        // Subsequent manual selection must remain intact across relaunches.
+        model.selectedSoundName = "Bottle"
+        model.isStartSoundEnabled = false
+        let relaunched = AppModel()
+        #expect(relaunched.selectedSoundName == "Bottle")
+        #expect(!relaunched.isStartSoundEnabled)
 
         #expect(
             NotificationSoundService.descriptor(for: .start, selectedSoundName: NotificationSoundService.pixelOxSoundName)

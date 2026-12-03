@@ -19,11 +19,23 @@ struct NotificationSoundService {
     private static let soundsDirectory = "/System/Library/Sounds"
     private static let defaultsKey = "notification.sound.name"
     private static let startSoundEnabledDefaultsKey = "notification.sound.startEnabled"
+    private static let pixelOxThemeMigrationKey = "notification.sound.pixelOxDefaultMigratedV1"
 
     static let pixelOxSoundName = "Pixel Ox"
     static let defaultSoundName = pixelOxSoundName
 
-    private static var cachedBundledSounds: [String: NSSound] = [:]
+    /// Migrates pre-theme installs once so `Pixel Ox` becomes the active default,
+    /// while preserving any subsequent manual system-sound choice.
+    static func applyDefaultThemeMigrationIfNeeded(defaults: UserDefaults = .standard) {
+        guard !defaults.bool(forKey: pixelOxThemeMigrationKey) else {
+            return
+        }
+        defaults.set(true, forKey: pixelOxThemeMigrationKey)
+        defaults.set(pixelOxSoundName, forKey: defaultsKey)
+        if defaults.object(forKey: startSoundEnabledDefaultsKey) == nil {
+            defaults.set(true, forKey: startSoundEnabledDefaultsKey)
+        }
+    }
 
     /// Returns the list of available macOS system sound names (without file extension).
     static func availableSystemSounds() -> [String] {
@@ -55,7 +67,10 @@ struct NotificationSoundService {
     /// Whether transitioning from idle to running plays the optional soft mechanical key tap.
     static var isStartSoundEnabled: Bool {
         get {
-            UserDefaults.standard.bool(forKey: startSoundEnabledDefaultsKey)
+            if let stored = UserDefaults.standard.object(forKey: startSoundEnabledDefaultsKey) as? Bool {
+                return stored
+            }
+            return true
         }
         set {
             UserDefaults.standard.set(newValue, forKey: startSoundEnabledDefaultsKey)
@@ -105,17 +120,20 @@ struct NotificationSoundService {
         play(descriptor)
     }
 
-    /// Plays a concrete sound descriptor.
+    /// Plays a concrete sound descriptor using a fresh playback state so rapid repeats never stall.
     static func play(_ descriptor: NotificationSoundDescriptor) {
         let sound: NSSound?
         switch descriptor {
         case let .bundledWav(resourceName):
-            sound = bundledSound(named: resourceName)
+            sound = bundledSoundURL(named: resourceName).flatMap {
+                NSSound(contentsOf: $0, byReference: true)
+            }
         case let .system(name):
             sound = NSSound(named: NSSound.Name(name))
         }
         guard let sound else { return }
         sound.stop()
+        sound.currentTime = 0
         sound.play()
     }
 
@@ -123,17 +141,5 @@ struct NotificationSoundService {
     static func playNotification(for event: NotificationSoundEvent = .waiting, isMuted: Bool) {
         guard !isMuted else { return }
         play(event: event)
-    }
-
-    private static func bundledSound(named resourceName: String) -> NSSound? {
-        if let cached = cachedBundledSounds[resourceName] {
-            return cached
-        }
-        guard let url = bundledSoundURL(named: resourceName),
-              let loaded = NSSound(contentsOf: url, byReference: true) else {
-            return nil
-        }
-        cachedBundledSounds[resourceName] = loaded
-        return loaded
     }
 }
