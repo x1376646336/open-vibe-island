@@ -1,14 +1,32 @@
 import AppKit
 
-/// Manages notification sound playback using macOS system sounds.
+/// Logical island lifecycle event mapped to themed or system notification audio.
+enum NotificationSoundEvent: Equatable, Hashable, Sendable, CaseIterable {
+    case start
+    case waiting
+    case completed
+}
+
+/// Concrete audio asset resolved for a given `NotificationSoundEvent`.
+enum NotificationSoundDescriptor: Equatable, Hashable, Sendable {
+    case bundledWav(resourceName: String)
+    case system(name: String)
+}
+
+/// Manages notification sound playback using bundled Warm Pixel assets or macOS system sounds.
 @MainActor
 struct NotificationSoundService {
     private static let soundsDirectory = "/System/Library/Sounds"
     private static let defaultsKey = "notification.sound.name"
-    static let defaultSoundName = "Bottle"
+    private static let startSoundEnabledDefaultsKey = "notification.sound.startEnabled"
 
-    /// Returns the list of available system sound names (without file extension).
-    static func availableSounds() -> [String] {
+    static let pixelOxSoundName = "Pixel Ox"
+    static let defaultSoundName = pixelOxSoundName
+
+    private static var cachedBundledSounds: [String: NSSound] = [:]
+
+    /// Returns the list of available macOS system sound names (without file extension).
+    static func availableSystemSounds() -> [String] {
         let fm = FileManager.default
         guard let contents = try? fm.contentsOfDirectory(atPath: soundsDirectory) else {
             return []
@@ -17,6 +35,11 @@ struct NotificationSoundService {
             .filter { $0.hasSuffix(".aiff") }
             .map { ($0 as NSString).deletingPathExtension }
             .sorted()
+    }
+
+    /// Returns all selectable sound choices, putting the bundled `Pixel Ox` theme first.
+    static func availableSounds() -> [String] {
+        [pixelOxSoundName] + availableSystemSounds()
     }
 
     /// The currently selected sound name, persisted in UserDefaults.
@@ -29,18 +52,88 @@ struct NotificationSoundService {
         }
     }
 
-    /// Plays a system sound by name.
+    /// Whether transitioning from idle to running plays the optional soft mechanical key tap.
+    static var isStartSoundEnabled: Bool {
+        get {
+            UserDefaults.standard.bool(forKey: startSoundEnabledDefaultsKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: startSoundEnabledDefaultsKey)
+        }
+    }
+
+    /// Resolves which audio descriptor should play for `event` under `soundName`.
+    static func descriptor(
+        for event: NotificationSoundEvent,
+        selectedSoundName soundName: String = selectedSoundName
+    ) -> NotificationSoundDescriptor? {
+        if soundName == pixelOxSoundName {
+            switch event {
+            case .start:
+                return .bundledWav(resourceName: "ox-start")
+            case .waiting:
+                return .bundledWav(resourceName: "ox-waiting")
+            case .completed:
+                return .bundledWav(resourceName: "ox-completed")
+            }
+        }
+
+        guard event != .start else { return nil }
+        return .system(name: soundName)
+    }
+
+    /// Locates a bundled `.wav` sound resource across signed `.app` bundles and SPM dev builds.
+    static func bundledSoundURL(named resourceName: String) -> URL? {
+        Bundle.appResources.url(forResource: resourceName, withExtension: "wav")
+            ?? Bundle.main.url(forResource: resourceName, withExtension: "wav")
+    }
+
+    /// Plays a named sound choice (`Pixel Ox` previews its completion chime; otherwise plays a system sound).
     static func play(_ name: String) {
-        guard let sound = NSSound(named: NSSound.Name(name)) else {
+        if name == pixelOxSoundName {
+            play(event: .completed, soundName: name)
+        } else {
+            play(.system(name: name))
+        }
+    }
+
+    /// Plays the configured sound for a specific lifecycle event.
+    static func play(event: NotificationSoundEvent, soundName: String = selectedSoundName) {
+        guard let descriptor = descriptor(for: event, selectedSoundName: soundName) else {
             return
         }
+        play(descriptor)
+    }
+
+    /// Plays a concrete sound descriptor.
+    static func play(_ descriptor: NotificationSoundDescriptor) {
+        let sound: NSSound?
+        switch descriptor {
+        case let .bundledWav(resourceName):
+            sound = bundledSound(named: resourceName)
+        case let .system(name):
+            sound = NSSound(named: NSSound.Name(name))
+        }
+        guard let sound else { return }
         sound.stop()
         sound.play()
     }
 
-    /// Plays the user-selected notification sound, respecting the mute setting.
-    static func playNotification(isMuted: Bool) {
+    /// Plays the user-selected notification sound for `event`, respecting the mute setting.
+    static func playNotification(for event: NotificationSoundEvent = .waiting, isMuted: Bool) {
         guard !isMuted else { return }
-        play(selectedSoundName)
+        play(event: event)
+    }
+
+    private static func bundledSound(named resourceName: String) -> NSSound? {
+        if let cached = cachedBundledSounds[resourceName] {
+            return cached
+        }
+        guard let url = bundledSoundURL(named: resourceName),
+              let loaded = NSSound(contentsOf: url, byReference: true) else {
+            return nil
+        }
+        cachedBundledSounds[resourceName] = loaded
+        return loaded
     }
 }

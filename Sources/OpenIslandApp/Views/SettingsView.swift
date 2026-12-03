@@ -278,8 +278,12 @@ struct SoundSettingsPane: View {
 
     private var lang: LanguageManager { model.lang }
 
-    private var availableSounds: [String] {
-        NotificationSoundService.availableSounds()
+    private var availableSystemSounds: [String] {
+        NotificationSoundService.availableSystemSounds()
+    }
+
+    private var isPixelOxSelected: Bool {
+        model.selectedSoundName == NotificationSoundService.pixelOxSoundName
     }
 
     var body: some View {
@@ -289,10 +293,68 @@ struct SoundSettingsPane: View {
                     get: { model.isSoundMuted },
                     set: { _ in model.toggleSoundMuted() }
                 ))
+
+                Toggle(lang.t("settings.sound.startKeyTap"), isOn: Binding(
+                    get: { model.isStartSoundEnabled },
+                    set: { next in
+                        model.isStartSoundEnabled = next
+                        if next && !model.isSoundMuted {
+                            NotificationSoundService.play(
+                                event: .start,
+                                soundName: NotificationSoundService.pixelOxSoundName
+                            )
+                        }
+                    }
+                ))
+                .disabled(!isPixelOxSelected)
+            }
+
+            Section(lang.t("settings.sound.theme")) {
+                Button {
+                    model.selectedSoundName = NotificationSoundService.pixelOxSoundName
+                    NotificationSoundService.play(
+                        event: .completed,
+                        soundName: NotificationSoundService.pixelOxSoundName
+                    )
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(lang.t("settings.sound.pixelOx.title"))
+                                .foregroundStyle(.primary)
+                            Text(lang.t("settings.sound.pixelOx.subtitle"))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        if isPixelOxSelected {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(.blue)
+                                .fontWeight(.semibold)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 8) {
+                    themePreviewButton(
+                        title: lang.t("settings.sound.preview.start"),
+                        event: .start
+                    )
+                    themePreviewButton(
+                        title: lang.t("settings.sound.preview.waiting"),
+                        event: .waiting
+                    )
+                    themePreviewButton(
+                        title: lang.t("settings.sound.preview.completed"),
+                        event: .completed
+                    )
+                }
+                .padding(.vertical, 2)
             }
 
             Section(lang.t("settings.sound.selectSound")) {
-                List(availableSounds, id: \.self) { name in
+                List(availableSystemSounds, id: \.self) { name in
                     Button {
                         model.selectedSoundName = name
                         NotificationSoundService.play(name)
@@ -315,6 +377,20 @@ struct SoundSettingsPane: View {
         }
         .formStyle(.grouped)
         .navigationTitle(lang.t("settings.tab.sound"))
+    }
+
+    private func themePreviewButton(title: String, event: NotificationSoundEvent) -> some View {
+        Button {
+            NotificationSoundService.play(
+                event: event,
+                soundName: NotificationSoundService.pixelOxSoundName
+            )
+        } label: {
+            Label(title, systemImage: "play.fill")
+                .font(.caption)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
     }
 }
 

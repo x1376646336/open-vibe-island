@@ -29,6 +29,8 @@ struct AppModelSessionListTests {
             "app.suppressFrontmostNotifications",
             "feature.completionReply.enabled",
             "overlay.sound.muted",
+            "notification.sound.name",
+            "notification.sound.startEnabled",
         ].forEach(UserDefaults.standard.removeObject(forKey:))
     }
 
@@ -1706,6 +1708,40 @@ struct AppModelSessionListTests {
                 terminalSessionID: "ghostty-\(id)"
             )
         )
+    }
+
+    @Test
+    @MainActor
+    func pixelOxWarmSoundPackIsDefaultAndRoutesEventAudio() {
+        #expect(NotificationSoundService.defaultSoundName == NotificationSoundService.pixelOxSoundName)
+
+        let model = AppModel()
+        #expect(model.selectedSoundName == NotificationSoundService.pixelOxSoundName)
+        #expect(!model.isStartSoundEnabled)
+
+        #expect(
+            NotificationSoundService.descriptor(for: .start, selectedSoundName: NotificationSoundService.pixelOxSoundName)
+                == .bundledWav(resourceName: "ox-start")
+        )
+        #expect(
+            NotificationSoundService.descriptor(for: .waiting, selectedSoundName: NotificationSoundService.pixelOxSoundName)
+                == .bundledWav(resourceName: "ox-waiting")
+        )
+        #expect(
+            NotificationSoundService.descriptor(for: .completed, selectedSoundName: NotificationSoundService.pixelOxSoundName)
+                == .bundledWav(resourceName: "ox-completed")
+        )
+
+        #expect(NotificationSoundService.descriptor(for: .start, selectedSoundName: "Bottle") == nil)
+        #expect(NotificationSoundService.descriptor(for: .waiting, selectedSoundName: "Bottle") == .system(name: "Bottle"))
+        #expect(NotificationSoundService.descriptor(for: .completed, selectedSoundName: "Bottle") == .system(name: "Bottle"))
+
+        #expect(IslandNotificationQueue.Item.Kind.decision.soundEvent == .waiting)
+        #expect(IslandNotificationQueue.Item.Kind.completion.soundEvent == .completed)
+
+        #expect(NotificationSoundService.bundledSoundURL(named: "ox-start") != nil)
+        #expect(NotificationSoundService.bundledSoundURL(named: "ox-waiting") != nil)
+        #expect(NotificationSoundService.bundledSoundURL(named: "ox-completed") != nil)
     }
 
     private func placementDiagnostics(mode: OverlayPlacementMode) -> OverlayPlacementDiagnostics {

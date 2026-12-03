@@ -380,7 +380,10 @@ final class OverlayUICoordinator {
 
     // MARK: - Notification surfaces
 
-    func presentNotificationSurface(_ surface: IslandSurface) {
+    func presentNotificationSurface(
+        _ surface: IslandSurface,
+        soundEvent: NotificationSoundEvent? = nil
+    ) {
         guard surface.isNotificationCard else {
             return
         }
@@ -390,8 +393,17 @@ final class OverlayUICoordinator {
         }
 
         appModel?.measuredNotificationContentHeight = 0
-        NotificationSoundService.playNotification(isMuted: isSoundMuted)
+        let resolvedEvent = soundEvent ?? inferredSoundEvent(for: surface)
+        NotificationSoundService.playNotification(for: resolvedEvent, isMuted: isSoundMuted)
         notchOpen(reason: .notification, surface: surface)
+    }
+
+    private func inferredSoundEvent(for surface: IslandSurface) -> NotificationSoundEvent {
+        let session = surface.sessionID.flatMap { appModel?.state.session(id: $0) } ?? activeIslandCardSession
+        if session?.phase == .completed {
+            return .completed
+        }
+        return .waiting
     }
 
     func shouldPreserveCurrentNotificationSurface(against candidate: IslandSurface) -> Bool {

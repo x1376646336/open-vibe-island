@@ -364,6 +364,12 @@ final class AppModel {
             NotificationSoundService.selectedSoundName = selectedSoundName
         }
     }
+    var isStartSoundEnabled: Bool = NotificationSoundService.isStartSoundEnabled {
+        didSet {
+            guard isStartSoundEnabled != oldValue else { return }
+            NotificationSoundService.isStartSoundEnabled = isStartSoundEnabled
+        }
+    }
     var overlayDisplaySelectionID: String {
         get { overlay.overlayDisplaySelectionID }
         set { overlay.overlayDisplaySelectionID = newValue }
@@ -610,6 +616,9 @@ final class AppModel {
     @ObservationIgnored
     private var notificationQueue = IslandNotificationQueue()
 
+    @ObservationIgnored
+    private var lastStartSoundPlayedAt: Date?
+
     private static func appearanceDefaultsKey(_ profile: IslandAppearanceDisplayProfile, _ name: String) -> String {
         "appearance.island.v8.\(profile.rawValue).\(name)"
     }
@@ -681,6 +690,7 @@ final class AppModel {
         ])
         isSoundMuted = UserDefaults.standard.bool(forKey: Self.soundMutedDefaultsKey)
         selectedSoundName = NotificationSoundService.selectedSoundName
+        isStartSoundEnabled = NotificationSoundService.isStartSoundEnabled
         showDockIcon = UserDefaults.standard.bool(forKey: Self.showDockIconDefaultsKey)
         hapticFeedbackEnabled = UserDefaults.standard.bool(forKey: Self.hapticFeedbackEnabledDefaultsKey)
         keepNotchOpenUntilDecision = UserDefaults.standard.bool(forKey: Self.keepNotchOpenUntilDecisionDefaultsKey)
@@ -1358,7 +1368,12 @@ final class AppModel {
     private func refreshOverlayPlacementIfVisible() { overlay.refreshOverlayPlacementIfVisible() }
     func notePointerInsideIslandSurface() { overlay.notePointerInsideIslandSurface() }
     func handlePointerExitedIslandSurface() { overlay.handlePointerExitedIslandSurface() }
-    private func presentNotificationSurface(_ surface: IslandSurface) { overlay.presentNotificationSurface(surface) }
+    private func presentNotificationSurface(
+        _ surface: IslandSurface,
+        soundEvent: NotificationSoundEvent? = nil
+    ) {
+        overlay.presentNotificationSurface(surface, soundEvent: soundEvent)
+    }
     private func reconcileIslandSurfaceAfterStateChange() { overlay.reconcileIslandSurfaceAfterStateChange() }
     private func dismissNotificationSurfaceIfPresent(for sessionID: String) { overlay.dismissNotificationSurfaceIfPresent(for: sessionID) }
     private func dismissOverlayForJump() { overlay.dismissOverlayForJump() }
@@ -1640,12 +1655,14 @@ final class AppModel {
         if ingress == .desktopStream {
             discovery.noteGrokDesktopTrackedEvent(event)
         }
+        let previousClosedMode = islandClosedMode
         state.apply(event)
         reconcileIslandSurfaceAfterStateChange()
         if ingress == .bridge || ingress == .desktopStream {
             monitoring.markSessionAttached(for: event)
             monitoring.markSessionProcessAlive(for: event)
         }
+        playStartSoundIfNeeded(from: previousClosedMode, to: islandClosedMode)
         synchronizeSelection()
         discovery.refreshCodexRolloutTracking()
         discovery.refreshGrokDesktopTracking()
@@ -1835,7 +1852,27 @@ final class AppModel {
         notificationPresentationTask?.cancel()
         notificationPresentationTask = nil
         notificationQueue.markPresented(item)
-        presentNotificationSurface(item.surface)
+        presentNotificationSurface(item.surface, soundEvent: item.kind.soundEvent)
+    }
+
+    private func playStartSoundIfNeeded(
+        from previousClosedMode: UnifiedBars.Mode,
+        to currentClosedMode: UnifiedBars.Mode,
+        now: Date = .now
+    ) {
+        guard hasFinishedInit,
+              !isResolvingInitialLiveSessions,
+              isStartSoundEnabled,
+              !isSoundMuted,
+              previousClosedMode == .idle,
+              currentClosedMode == .running else {
+            return
+        }
+        if let lastStartSoundPlayedAt, now.timeIntervalSince(lastStartSoundPlayedAt) < 2.0 {
+            return
+        }
+        lastStartSoundPlayedAt = now
+        NotificationSoundService.playNotification(for: .start, isMuted: isSoundMuted)
     }
 
     private func isAlreadyShowing(_ item: IslandNotificationQueue.Item) -> Bool {
@@ -1920,7 +1957,7 @@ final class AppModel {
             }
 
             self.notificationQueue.markPresented(item)
-            self.presentNotificationSurface(item.surface)
+            self.presentNotificationSurface(item.surface, soundEvent: item.kind.soundEvent)
         }
     }
 

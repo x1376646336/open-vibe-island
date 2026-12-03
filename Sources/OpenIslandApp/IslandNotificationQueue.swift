@@ -14,6 +14,13 @@ struct IslandNotificationQueue: Equatable {
             static func < (lhs: Kind, rhs: Kind) -> Bool {
                 lhs.rawValue < rhs.rawValue
             }
+
+            var soundEvent: NotificationSoundEvent {
+                switch self {
+                case .decision:   .waiting
+                case .completion: .completed
+                }
+            }
         }
 
         var kind: Kind

@@ -135,7 +135,14 @@
 /* Settings - Sound */
 "settings.sound.notifications" = "通知音效";
 "settings.sound.mute" = "静音";
-"settings.sound.selectSound" = "选择音效";
+"settings.sound.startKeyTap" = "开始工作时轻响按键音";
+"settings.sound.theme" = "主题音效包";
+"settings.sound.pixelOx.title" = "小牛工位 · 温润像素";
+"settings.sound.pixelOx.subtitle" = "等待确认奏响温和牛铃双音，完成时亮起清脆和弦";
+"settings.sound.preview.start" = "开工";
+"settings.sound.preview.waiting" = "等待";
+"settings.sound.preview.completed" = "完成";
+"settings.sound.selectSound" = "macOS 系统音效";
 
 /* Settings - Setup */
 "settings.tab.setup" = "安装引导";

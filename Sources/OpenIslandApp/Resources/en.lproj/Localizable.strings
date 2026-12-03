@@ -135,7 +135,14 @@
 /* Settings - Sound */
 "settings.sound.notifications" = "Notification Sounds";
 "settings.sound.mute" = "Mute";
-"settings.sound.selectSound" = "Select Sound";
+"settings.sound.startKeyTap" = "Soft key tap when work starts";
+"settings.sound.theme" = "Theme Sound Pack";
+"settings.sound.pixelOx.title" = "Pixel Ox · Warm";
+"settings.sound.pixelOx.subtitle" = "Soft cowbell for waiting prompts and warm chime on completion";
+"settings.sound.preview.start" = "Start";
+"settings.sound.preview.waiting" = "Waiting";
+"settings.sound.preview.completed" = "Completed";
+"settings.sound.selectSound" = "macOS System Sounds";
 
 /* Settings - Setup */
 "settings.tab.setup" = "Setup";
