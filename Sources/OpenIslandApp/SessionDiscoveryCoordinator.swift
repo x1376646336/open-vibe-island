@@ -289,7 +289,12 @@ final class SessionDiscoveryCoordinator {
 
     private func merge(discovered: AgentSession, into existing: AgentSession) -> AgentSession {
         var merged = existing
-        let discoveredIsNewer = discovered.updatedAt >= existing.updatedAt
+        // Guard against Antigravity's lagging summary/checkpoint writes reopening a completed turn.
+        let isStaleAntigravityReopen = existing.tool == .antigravity
+            && existing.phase == .completed
+            && discovered.phase == .running
+            && discovered.antigravityMetadata?.lastTurnStartedAt.map { $0 <= existing.updatedAt } == true
+        let discoveredIsNewer = !isStaleAntigravityReopen && discovered.updatedAt >= existing.updatedAt
 
         if discoveredIsNewer {
             merged.title = discovered.title
@@ -322,6 +327,12 @@ final class SessionDiscoveryCoordinator {
         merged.openCodeMetadata = mergeOpenCodeMetadata(existing.openCodeMetadata, discovered.openCodeMetadata)
         merged.cursorMetadata = mergeCursorMetadata(existing.cursorMetadata, discovered.cursorMetadata)
         merged.piMetadata = mergePiMetadata(existing.piMetadata, discovered.piMetadata)
+        merged.antigravityMetadata = mergeAntigravityMetadata(
+            existing.antigravityMetadata,
+            discovered.antigravityMetadata,
+            resultingPhase: merged.phase,
+            allowDiscoveredReply: discoveredIsNewer && discovered.phase == .completed
+        )
         merged.grokMetadata = mergeGrokMetadata(existing.grokMetadata, discovered.grokMetadata)
         // Once a session is identified as a Codex.app or Grok.app session by
         // any source, preserve that flag so liveness uses the app-level check
@@ -369,6 +380,42 @@ final class SessionDiscoveryCoordinator {
             return existing.isEmpty ? nil : existing
         }
         let merged = PiSessionMetadata.merged(existing: existing, update: discovered)
+        return merged.isEmpty ? nil : merged
+    }
+
+    private func mergeAntigravityMetadata(
+        _ existing: AntigravitySessionMetadata?,
+        _ discovered: AntigravitySessionMetadata?,
+        resultingPhase: SessionPhase,
+        allowDiscoveredReply: Bool
+    ) -> AntigravitySessionMetadata? {
+        guard let existing else {
+            return discovered?.isEmpty == true ? nil : discovered
+        }
+        guard let discovered else {
+            return existing.isEmpty ? nil : existing
+        }
+
+        let isCompleted = resultingPhase == .completed
+        let replyMessage = isCompleted && allowDiscoveredReply
+            ? (discovered.lastAssistantMessage ?? existing.lastAssistantMessage)
+            : existing.lastAssistantMessage
+        let replyBody = isCompleted && allowDiscoveredReply
+            ? (discovered.lastAssistantMessageBody ?? existing.lastAssistantMessageBody)
+            : existing.lastAssistantMessageBody
+
+        let merged = AntigravitySessionMetadata(
+            transcriptPath: existing.transcriptPath ?? discovered.transcriptPath,
+            artifactDirectoryPath: existing.artifactDirectoryPath ?? discovered.artifactDirectoryPath,
+            modelName: existing.modelName ?? discovered.modelName,
+            initialUserPrompt: existing.initialUserPrompt ?? discovered.initialUserPrompt ?? discovered.lastUserPrompt,
+            lastUserPrompt: existing.lastUserPrompt ?? discovered.lastUserPrompt,
+            lastAssistantMessage: replyMessage,
+            lastAssistantMessageBody: replyBody,
+            currentTool: isCompleted ? nil : (existing.currentTool ?? discovered.currentTool),
+            currentToolInputPreview: isCompleted ? nil : (existing.currentToolInputPreview ?? discovered.currentToolInputPreview),
+            lastTurnStartedAt: [existing.lastTurnStartedAt, discovered.lastTurnStartedAt].compactMap { $0 }.max()
+        )
         return merged.isEmpty ? nil : merged
     }
 

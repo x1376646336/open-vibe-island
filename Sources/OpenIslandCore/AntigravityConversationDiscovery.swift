@@ -25,15 +25,24 @@ public struct AntigravityConversationDiscovery: Sendable {
             .appendingPathComponent("conversations", isDirectory: true)
     }
 
+    public static var defaultBrainDirectory: URL {
+        defaultDatabaseURL
+            .deletingLastPathComponent()
+            .appendingPathComponent("brain", isDirectory: true)
+    }
+
     public let databaseURL: URL
     public let conversationsDirectory: URL
+    public let brainDirectory: URL
 
     public init(
         databaseURL: URL = AntigravityConversationDiscovery.defaultDatabaseURL,
-        conversationsDirectory: URL = AntigravityConversationDiscovery.defaultConversationsDirectory
+        conversationsDirectory: URL = AntigravityConversationDiscovery.defaultConversationsDirectory,
+        brainDirectory: URL = AntigravityConversationDiscovery.defaultBrainDirectory
     ) {
         self.databaseURL = databaseURL
         self.conversationsDirectory = conversationsDirectory
+        self.brainDirectory = brainDirectory
     }
 
     public func discoverRecentSessions(
@@ -52,10 +61,14 @@ public struct AntigravityConversationDiscovery: Sendable {
             guard updatedAt >= cutoff else {
                 return nil
             }
+            let transcript = transcriptDetails(for: row.conversationID)
             return Self.session(
                 from: row,
                 updatedAt: updatedAt,
+                userInputAt: userInputAt,
                 conversationModifiedAt: conversationModifiedAt(for: row.conversationID),
+                transcriptPath: transcript?.path,
+                transcriptSnapshot: transcript?.snapshot,
                 now: now
             )
         }
@@ -198,6 +211,21 @@ public struct AntigravityConversationDiscovery: Sendable {
         }
     }
 
+    private func transcriptDetails(
+        for conversationID: String
+    ) -> (path: String, snapshot: AntigravityTranscriptReader.TurnSnapshot)? {
+        let url = brainDirectory
+            .appendingPathComponent(conversationID, isDirectory: true)
+            .appendingPathComponent(".system_generated", isDirectory: true)
+            .appendingPathComponent("logs", isDirectory: true)
+            .appendingPathComponent("transcript.jsonl")
+        guard FileManager.default.fileExists(atPath: url.path),
+              let snapshot = AntigravityTranscriptReader.turnSnapshot(at: url.path) else {
+            return nil
+        }
+        return (url.path, snapshot)
+    }
+
     private static func contentModificationDate(at url: URL, requireNonEmpty: Bool) -> Date? {
         let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         if requireNonEmpty, (values?.fileSize ?? 0) <= 0 {
@@ -209,7 +237,10 @@ public struct AntigravityConversationDiscovery: Sendable {
     private static func session(
         from row: SummaryRow,
         updatedAt: Date,
+        userInputAt: Date?,
         conversationModifiedAt: Date?,
+        transcriptPath: String?,
+        transcriptSnapshot: AntigravityTranscriptReader.TurnSnapshot?,
         now: Date
     ) -> AgentSession {
         let workspacePath = firstWorkspacePath(from: row.workspaceURIs)
@@ -220,17 +251,39 @@ public struct AntigravityConversationDiscovery: Sendable {
             conversationModifiedAt: conversationModifiedAt,
             now: now
         )
-        let isRunning = summarySaysRunning || fileSaysRunning
-        let effectiveUpdatedAt = fileSaysRunning
-            ? max(updatedAt, conversationModifiedAt ?? updatedAt)
-            : updatedAt
+        let replyAt = transcriptSnapshot?.latestReplyAt
+        // Antigravity's transcript `created_at` has whole-second precision while `last_user_input_time`
+        // stores microseconds, so require >1s separation before treating SQLite's prompt timestamp as newer.
+        let hasNewerInputAfterReply: Bool = {
+            guard let userInputAt, let replyAt else { return false }
+            return userInputAt > replyAt.addingTimeInterval(1.0)
+        }()
+        let transcriptProvesCompleted = (transcriptSnapshot?.isTurnComplete == true) && !hasNewerInputAfterReply
+        let isRunning = !transcriptProvesCompleted && (summarySaysRunning || fileSaysRunning)
+        let effectiveUpdatedAt: Date = {
+            if isRunning {
+                return fileSaysRunning
+                    ? max(updatedAt, conversationModifiedAt ?? updatedAt)
+                    : updatedAt
+            }
+            if transcriptProvesCompleted, let replyAt {
+                return max(replyAt, userInputAt ?? .distantPast)
+            }
+            return updatedAt
+        }()
+
+        let completedReply = isRunning ? nil : transcriptSnapshot?.latestReply
         let preview = clipped(row.preview)
         let conversationTitle = clipped(row.title)
-        let summary = preview
+        let summary = AntigravityTranscriptReader.collapsedPreview(completedReply)
+            ?? preview
             ?? conversationTitle
             ?? (isRunning
                 ? "Antigravity is thinking in \(workspaceName)."
                 : "Antigravity session in \(workspaceName).")
+        let lastTurnStartedAt = [userInputAt, transcriptSnapshot?.lastTurnStartAt]
+            .compactMap { $0 }
+            .max()
 
         var session = AgentSession(
             id: row.conversationID,
@@ -249,10 +302,14 @@ public struct AntigravityConversationDiscovery: Sendable {
         )
         session.isHookManaged = true
         session.isProcessAlive = true
-        if let preview {
-            session.antigravityMetadata = AntigravitySessionMetadata(
-                lastAssistantMessage: preview
-            )
+        let metadata = AntigravitySessionMetadata(
+            transcriptPath: transcriptPath,
+            lastAssistantMessage: AntigravityTranscriptReader.collapsedPreview(completedReply),
+            lastAssistantMessageBody: completedReply,
+            lastTurnStartedAt: lastTurnStartedAt
+        )
+        if !metadata.isEmpty {
+            session.antigravityMetadata = metadata
         }
         return session
     }

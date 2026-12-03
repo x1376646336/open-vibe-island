@@ -2194,7 +2194,8 @@ public final class BridgeServer: @unchecked Sendable {
                 ? nil
                 : (update.lastAssistantMessageBody ?? existing?.lastAssistantMessageBody),
             currentTool: payload.hookEventName == .preToolUse ? update.currentTool : nil,
-            currentToolInputPreview: payload.hookEventName == .preToolUse ? update.currentToolInputPreview : nil
+            currentToolInputPreview: payload.hookEventName == .preToolUse ? update.currentToolInputPreview : nil,
+            lastTurnStartedAt: payload.hookEventName == .preInvocation ? .now : existing?.lastTurnStartedAt
         )
 
         guard !merged.isEmpty, existing != merged else {

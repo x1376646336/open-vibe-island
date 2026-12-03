@@ -154,6 +154,96 @@ struct AntigravityProcessLivenessTests {
     }
 
     @Test
+    func staleDiscoveryDoesNotReopenHookCompletedAntigravitySessionAndPreservesMetadata() {
+        let coordinator = SessionDiscoveryCoordinator()
+        let turnStart = Date.now.addingTimeInterval(-180)
+        let hookStopTime = Date.now.addingTimeInterval(-60)
+
+        let jumpTarget = JumpTarget(
+            terminalApp: "Antigravity",
+            workspaceName: "repo",
+            paneTitle: "Antigravity conv-antigravity",
+            workingDirectory: "/tmp/repo"
+        )
+        var state = SessionState()
+        state.apply(
+            .sessionStarted(
+                SessionStarted(
+                    sessionID: "conv-antigravity",
+                    title: "Antigravity · repo",
+                    tool: .antigravity,
+                    origin: .live,
+                    initialPhase: .running,
+                    summary: "Fix the bug",
+                    timestamp: turnStart,
+                    jumpTarget: jumpTarget
+                )
+            )
+        )
+        state.apply(
+            .antigravitySessionMetadataUpdated(
+                AntigravitySessionMetadataUpdated(
+                    sessionID: "conv-antigravity",
+                    antigravityMetadata: AntigravitySessionMetadata(
+                        lastUserPrompt: "Fix the bug",
+                        lastAssistantMessage: "Fixed it.",
+                        lastTurnStartedAt: turnStart
+                    ),
+                    timestamp: hookStopTime
+                )
+            )
+        )
+        state.apply(
+            .sessionCompleted(
+                SessionCompleted(
+                    sessionID: "conv-antigravity",
+                    summary: "Fixed it.",
+                    timestamp: hookStopTime
+                )
+            )
+        )
+        coordinator.stateAccessor = { state }
+        coordinator.stateUpdater = { state = $0 }
+
+        var staleFlush = AgentSession(
+            id: "conv-antigravity",
+            title: "Antigravity · repo",
+            tool: .antigravity,
+            origin: .live,
+            phase: .running,
+            summary: "Antigravity is thinking in repo.",
+            updatedAt: hookStopTime.addingTimeInterval(30),
+            jumpTarget: jumpTarget
+        )
+        staleFlush.isHookManaged = true
+        staleFlush.isProcessAlive = true
+        staleFlush.antigravityMetadata = AntigravitySessionMetadata(
+            transcriptPath: "/tmp/transcript.jsonl",
+            lastTurnStartedAt: turnStart
+        )
+
+        coordinator.applyAntigravityDiscovery([staleFlush], isAntigravityAppRunning: true)
+        let afterStale = state.session(id: "conv-antigravity")
+        #expect(afterStale?.phase == .completed)
+        #expect(afterStale?.summary == "Fixed it.")
+        #expect(afterStale?.updatedAt == hookStopTime)
+        #expect(afterStale?.antigravityMetadata?.lastUserPrompt == "Fix the bug")
+        #expect(afterStale?.antigravityMetadata?.lastAssistantMessage == "Fixed it.")
+        #expect(afterStale?.antigravityMetadata?.transcriptPath == "/tmp/transcript.jsonl")
+
+        var newTurn = staleFlush
+        newTurn.updatedAt = hookStopTime.addingTimeInterval(90)
+        newTurn.antigravityMetadata = AntigravitySessionMetadata(
+            transcriptPath: "/tmp/transcript.jsonl",
+            lastTurnStartedAt: hookStopTime.addingTimeInterval(90)
+        )
+        coordinator.applyAntigravityDiscovery([newTurn], isAntigravityAppRunning: true)
+        let afterNewTurn = state.session(id: "conv-antigravity")
+        #expect(afterNewTurn?.phase == .running)
+        #expect(afterNewTurn?.antigravityMetadata?.lastUserPrompt == "Fix the bug")
+    }
+
+    @Test
     func agyCLISessionFollowsProcessPresenceNotDesktopApp() {
         let coordinator = ProcessMonitoringCoordinator()
         var state = SessionState()

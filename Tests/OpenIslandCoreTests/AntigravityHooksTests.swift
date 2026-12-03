@@ -136,6 +136,40 @@ struct AntigravityHooksTests {
         #expect(AntigravityTranscriptReader.latestAssistantReply(at: transcriptURL.path) == nil)
     }
 
+    @Test
+    func transcriptReaderTurnSnapshotDetectsCompletedAndReopenedTurnsAcrossUTF8TailBoundary() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("antigravity-snapshot-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let transcriptURL = dir.appendingPathComponent("transcript.jsonl")
+        let filler = String(repeating: "中文日志", count: 400)
+        var lines: [String] = []
+        for idx in 0 ..< 95 {
+            lines.append(#"{"step_index":\#(idx),"source":"MODEL","type":"GENERIC","status":"DONE","content":"\#(filler)"}"#)
+        }
+        lines.append(#"{"step_index":96,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T10:30:31Z","content":"问题"}"#)
+        lines.append(#"{"step_index":97,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T10:34:49Z","content":"已修复"}"#)
+        try lines.joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let completed = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
+        #expect(completed.isTurnComplete)
+        #expect(completed.latestReply == "已修复")
+        #expect(completed.latestReplyAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T10:34:49Z"))
+        #expect(completed.lastTurnStartAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T10:30:31Z"))
+
+        lines.append(#"{"step_index":98,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-03T10:36:00Z","content":"Wakeup"}"#)
+        lines.append(#"{"step_index":99,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T10:36:01Z","content":""}"#)
+        try lines.joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let reopened = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
+        #expect(!reopened.isTurnComplete)
+        #expect(reopened.latestReply == nil)
+        #expect(reopened.lastTurnStartAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T10:36:00Z"))
+        #expect(reopened.lastUserInputAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T10:30:31Z"))
+    }
+
     // MARK: - Runtime Context
 
     @Test

@@ -206,6 +206,7 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
     public var lastAssistantMessageBody: String?
     public var currentTool: String?
     public var currentToolInputPreview: String?
+    public var lastTurnStartedAt: Date?
 
     public init(
         transcriptPath: String? = nil,
@@ -216,7 +217,8 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
         lastAssistantMessage: String? = nil,
         lastAssistantMessageBody: String? = nil,
         currentTool: String? = nil,
-        currentToolInputPreview: String? = nil
+        currentToolInputPreview: String? = nil,
+        lastTurnStartedAt: Date? = nil
     ) {
         self.transcriptPath = transcriptPath
         self.artifactDirectoryPath = artifactDirectoryPath
@@ -227,6 +229,7 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
         self.lastAssistantMessageBody = lastAssistantMessageBody
         self.currentTool = currentTool
         self.currentToolInputPreview = currentToolInputPreview
+        self.lastTurnStartedAt = lastTurnStartedAt
     }
 
     public var isEmpty: Bool {
@@ -239,14 +242,127 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
             && lastAssistantMessageBody == nil
             && currentTool == nil
             && currentToolInputPreview == nil
+            && lastTurnStartedAt == nil
     }
 }
 
 /// Extracts the current turn's final assistant reply from Antigravity's JSONL transcript.
 public enum AntigravityTranscriptReader {
-    private static let tailReadBytes = 65_536
+    public struct TurnSnapshot: Equatable, Sendable {
+        public var isTurnComplete: Bool
+        public var latestReply: String?
+        public var latestReplyAt: Date?
+        public var lastUserInputAt: Date?
+        public var lastTurnStartAt: Date?
+
+        public init(
+            isTurnComplete: Bool,
+            latestReply: String? = nil,
+            latestReplyAt: Date? = nil,
+            lastUserInputAt: Date? = nil,
+            lastTurnStartAt: Date? = nil
+        ) {
+            self.isTurnComplete = isTurnComplete
+            self.latestReply = latestReply
+            self.latestReplyAt = latestReplyAt
+            self.lastUserInputAt = lastUserInputAt
+            self.lastTurnStartAt = lastTurnStartAt
+        }
+    }
+
+    private static let tailReadBytes = 131_072
 
     public static func latestAssistantReply(at path: String, bodyLimit: Int = 20_000) -> String? {
+        guard let tail = readTailLines(at: path) else {
+            return nil
+        }
+
+        for line in tail.lines.reversed() {
+            guard let lineData = line.data(using: .utf8),
+                  let entry = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                continue
+            }
+
+            if (entry["type"] as? String) == "USER_INPUT" {
+                // Stop at the boundary of the current turn so a failed or
+                // tool-only turn does not surface the previous turn's reply.
+                return nil
+            }
+
+            if let reply = completedModelReply(from: entry, bodyLimit: bodyLimit) {
+                return reply
+            }
+        }
+
+        return nil
+    }
+
+    /// Inspects the transcript tail to determine whether the latest recorded turn
+    /// already finished with a non-empty `MODEL` `DONE` `PLANNER_RESPONSE`.
+    public static func turnSnapshot(at path: String, bodyLimit: Int = 20_000) -> TurnSnapshot? {
+        guard let tail = readTailLines(at: path), !tail.lines.isEmpty else {
+            return nil
+        }
+
+        var isTurnComplete = false
+        var latestReply: String?
+        var latestReplyAt: Date?
+        var lastUserInputAt: Date?
+        var lastTurnStartAt: Date?
+        var inspectedNewestNonEmptyLine = false
+
+        for line in tail.lines.reversed() {
+            guard let lineData = line.data(using: .utf8),
+                  let entry = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
+                if !inspectedNewestNonEmptyLine {
+                    // A partial trailing line indicates an active write; wait for the complete entry.
+                    inspectedNewestNonEmptyLine = true
+                }
+                continue
+            }
+
+            let entryType = entry["type"] as? String
+            let createdAt = (entry["created_at"] as? String)
+                .flatMap(AntigravityConversationDiscovery.parseTimestamp)
+
+            if !inspectedNewestNonEmptyLine {
+                inspectedNewestNonEmptyLine = true
+                if let reply = completedModelReply(from: entry, bodyLimit: bodyLimit) {
+                    isTurnComplete = true
+                    latestReply = reply
+                    latestReplyAt = createdAt
+                }
+            }
+
+            if entryType == "USER_INPUT" {
+                if lastUserInputAt == nil {
+                    lastUserInputAt = createdAt
+                }
+                if lastTurnStartAt == nil {
+                    lastTurnStartAt = createdAt
+                }
+                break
+            }
+
+            if entryType == "SYSTEM_MESSAGE", lastTurnStartAt == nil {
+                lastTurnStartAt = createdAt
+            }
+        }
+
+        guard inspectedNewestNonEmptyLine else {
+            return nil
+        }
+
+        return TurnSnapshot(
+            isTurnComplete: isTurnComplete,
+            latestReply: latestReply,
+            latestReplyAt: latestReplyAt,
+            lastUserInputAt: lastUserInputAt,
+            lastTurnStartAt: lastTurnStartAt
+        )
+    }
+
+    private static func readTailLines(at path: String) -> (lines: [String], offset: UInt64)? {
         guard !path.isEmpty,
               let handle = FileHandle(forReadingAtPath: path) else {
             return nil
@@ -260,49 +376,61 @@ public enum AntigravityTranscriptReader {
 
         let offset = fileSize > UInt64(tailReadBytes) ? fileSize - UInt64(tailReadBytes) : 0
         handle.seek(toFileOffset: offset)
-        let data = handle.readDataToEndOfFile()
-        guard let text = String(data: data, encoding: .utf8), !text.isEmpty else {
+        let rawData = handle.readDataToEndOfFile()
+
+        let text: String
+        if offset > 0 {
+            // Advance past the first newline so a multi-byte UTF-8 character split at `offset` never voids the chunk.
+            guard let newlineIndex = rawData.firstIndex(of: 0x0A) else {
+                return nil
+            }
+            let alignedData = rawData[rawData.index(after: newlineIndex)...]
+            text = String(decoding: alignedData, as: UTF8.self)
+        } else {
+            text = String(decoding: rawData, as: UTF8.self)
+        }
+
+        guard !text.isEmpty else {
             return nil
         }
 
-        var lines = text.split(whereSeparator: \.isNewline).map(String.init)
-        // If we sought mid-file, drop the potentially truncated leading line.
-        if offset > 0, !lines.isEmpty {
-            lines.removeFirst()
+        let lines = text.split(whereSeparator: \.isNewline).map(String.init)
+        return lines.isEmpty ? nil : (lines, offset)
+    }
+
+    private static func completedModelReply(from entry: [String: Any], bodyLimit: Int) -> String? {
+        guard (entry["type"] as? String) == "PLANNER_RESPONSE",
+              (entry["source"] as? String) == "MODEL",
+              (entry["status"] as? String) == "DONE",
+              let content = entry["content"] as? String else {
+            return nil
         }
 
-        for line in lines.reversed() {
-            guard let lineData = line.data(using: .utf8),
-                  let entry = try? JSONSerialization.jsonObject(with: lineData) as? [String: Any] else {
-                continue
-            }
-
-            let entryType = entry["type"] as? String
-            if entryType == "USER_INPUT" {
-                // Stop at the boundary of the current turn so a failed or
-                // tool-only turn does not surface the previous turn's reply.
-                return nil
-            }
-
-            guard entryType == "PLANNER_RESPONSE",
-                  (entry["source"] as? String) == "MODEL",
-                  (entry["status"] as? String) == "DONE",
-                  let content = entry["content"] as? String else {
-                continue
-            }
-
-            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                continue
-            }
-
-            if trimmed.count <= bodyLimit {
-                return trimmed
-            }
-            return "\(trimmed.prefix(max(1, bodyLimit - 1)))…"
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return nil
         }
 
-        return nil
+        if trimmed.count <= bodyLimit {
+            return trimmed
+        }
+        return "\(trimmed.prefix(max(1, bodyLimit - 1)))…"
+    }
+
+    static func collapsedPreview(_ value: String?, limit: Int = 110) -> String? {
+        guard let value else { return nil }
+
+        let collapsed = value
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+            .split(separator: " ", omittingEmptySubsequences: true)
+            .joined(separator: " ")
+
+        guard !collapsed.isEmpty else { return nil }
+        guard collapsed.count > limit else { return collapsed }
+
+        let endIndex = collapsed.index(collapsed.startIndex, offsetBy: max(1, limit - 1))
+        return "\(collapsed[..<endIndex])…"
     }
 }
 
@@ -650,19 +778,7 @@ public extension AntigravityHookPayload {
     }
 
     private func clipped(_ value: String?, limit: Int = 110) -> String? {
-        guard let value else { return nil }
-
-        let collapsed = value
-            .replacingOccurrences(of: "\n", with: " ")
-            .replacingOccurrences(of: "\t", with: " ")
-            .split(separator: " ", omittingEmptySubsequences: true)
-            .joined(separator: " ")
-
-        guard !collapsed.isEmpty else { return nil }
-        guard collapsed.count > limit else { return collapsed }
-
-        let endIndex = collapsed.index(collapsed.startIndex, offsetBy: limit - 1)
-        return "\(collapsed[..<endIndex])…"
+        AntigravityTranscriptReader.collapsedPreview(value, limit: limit)
     }
 
     private func preserveNewlinesFromStart(_ value: String?, limit: Int) -> String? {

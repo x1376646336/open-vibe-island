@@ -143,6 +143,122 @@ struct AntigravityConversationDiscoveryTests {
         #expect(walEmpty.phase == .completed)
     }
 
+    @Test
+    func transcriptCompletionOverridesLaggingRunningSummaryAndDbCheckpoint() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ag-discovery-transcript-\(UUID().uuidString)", isDirectory: true)
+        let conversations = root.appendingPathComponent("conversations", isDirectory: true)
+        let brain = root.appendingPathComponent("brain", isDirectory: true)
+        try FileManager.default.createDirectory(at: conversations, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let databaseURL = root.appendingPathComponent("conversation_summaries.db")
+        try createSummaryDatabaseWithTranscriptCases(at: databaseURL)
+
+        let now = AntigravityConversationDiscovery.parseTimestamp("2026-12-03 08:10:00+00:00")!
+        let checkpointDate = now.addingTimeInterval(-2)
+
+        for id in ["conv-finished-lagging", "conv-same-second", "conv-active-steps"] {
+            let dbFile = conversations.appendingPathComponent("\(id).db")
+            try Data("sqlite".utf8).write(to: dbFile)
+            try FileManager.default.setAttributes([.modificationDate: checkpointDate], ofItemAtPath: dbFile.path)
+
+            let logDir = brain
+                .appendingPathComponent(id, isDirectory: true)
+                .appendingPathComponent(".system_generated", isDirectory: true)
+                .appendingPathComponent("logs", isDirectory: true)
+            try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        }
+
+        let finishedLines = [
+            #"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T08:05:00Z","content":"Prompt"}"#,
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T08:08:40Z","content":"All checks passed."}"#,
+        ]
+        try finishedLines.joined(separator: "\n").write(
+            to: brain.appendingPathComponent("conv-finished-lagging/.system_generated/logs/transcript.jsonl"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let sameSecondLines = [
+            #"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T08:08:40Z","content":"Quick"}"#,
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T08:08:40Z","content":"Done quickly."}"#,
+        ]
+        try sameSecondLines.joined(separator: "\n").write(
+            to: brain.appendingPathComponent("conv-same-second/.system_generated/logs/transcript.jsonl"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let activeLines = [
+            #"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-03T08:09:30Z","content":"Work"}"#,
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-03T08:09:35Z","content":""}"#,
+        ]
+        try activeLines.joined(separator: "\n").write(
+            to: brain.appendingPathComponent("conv-active-steps/.system_generated/logs/transcript.jsonl"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let sessions = AntigravityConversationDiscovery(
+            databaseURL: databaseURL,
+            conversationsDirectory: conversations,
+            brainDirectory: brain
+        ).discoverRecentSessions(within: 86_400, now: now)
+
+        let finished = try #require(sessions.first { $0.id == "conv-finished-lagging" })
+        #expect(finished.phase == .completed)
+        #expect(finished.summary == "All checks passed.")
+        #expect(finished.antigravityMetadata?.lastAssistantMessage == "All checks passed.")
+        #expect(finished.updatedAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T08:08:40Z"))
+
+        let sameSecond = try #require(sessions.first { $0.id == "conv-same-second" })
+        #expect(sameSecond.phase == .completed)
+        #expect(sameSecond.summary == "Done quickly.")
+
+        let active = try #require(sessions.first { $0.id == "conv-active-steps" })
+        #expect(active.phase == .running)
+        #expect(active.antigravityMetadata?.lastAssistantMessage == nil)
+    }
+
+    private func createSummaryDatabaseWithTranscriptCases(at url: URL) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
+            throw NSError(domain: "AntigravityDiscoveryFixture", code: 1)
+        }
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE conversation_summaries (
+            conversation_id text PRIMARY KEY,
+            title text NOT NULL DEFAULT '',
+            preview text NOT NULL DEFAULT '',
+            last_modified_time text NOT NULL,
+            last_user_input_time text NOT NULL DEFAULT '',
+            workspace_uris text NOT NULL DEFAULT '',
+            status text NOT NULL DEFAULT '',
+            killed integer NOT NULL DEFAULT 0,
+            nesting_depth integer NOT NULL DEFAULT 0,
+            not_fully_idle integer NOT NULL DEFAULT 0
+        );
+        """
+        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
+            throw NSError(domain: "AntigravityDiscoveryFixture", code: 2)
+        }
+
+        let rows = [
+            "('conv-finished-lagging', 'Chat', '', '2026-12-03 08:09:10+00:00', '2026-12-03 08:05:00+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING', 0, 0, 1)",
+            "('conv-same-second', 'Fast', '', '2026-12-03 08:09:10+00:00', '2026-12-03 08:08:40.300000+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING', 0, 0, 1)",
+            "('conv-active-steps', 'Busy', '', '2026-12-03 08:09:40+00:00', '2026-12-03 08:09:30+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING', 0, 0, 1)",
+        ]
+        for row in rows {
+            let sql = "INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, last_user_input_time, workspace_uris, status, killed, nesting_depth, not_fully_idle) VALUES \(row);"
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                throw NSError(domain: "AntigravityDiscoveryFixture", code: 3)
+            }
+        }
+    }
+
     private func createSummaryDatabaseWithUserInputColumn(at url: URL) throws {
         var db: OpaquePointer?
         guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
