@@ -115,18 +115,18 @@ final class OverlayPanelController {
             return
         }
 
+        if panel.ignoresMouseEvents,
+           let hosting = contentView as? NotchHostingView<IslandPanelView> {
+            var root = hosting.rootView
+            root.renderGeneration &+= 1
+            hosting.rootView = root
+        }
+
         contentView.needsLayout = true
         contentView.needsDisplay = true
         contentView.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
-
-        guard panel.ignoresMouseEvents,
-              let hosting = contentView as? NotchHostingView<IslandPanelView> else {
-            return
-        }
-
-        let root = hosting.rootView
-        hosting.rootView = root
+        CATransaction.flush()
     }
 
     func placementDiagnostics(preferredScreenID: String?) -> OverlayPlacementDiagnostics? {

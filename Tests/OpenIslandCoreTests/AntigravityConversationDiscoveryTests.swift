@@ -94,6 +94,93 @@ struct AntigravityConversationDiscoveryTests {
         )
     }
 
+    @Test
+    func userInputTimestampAndNonEmptyWalMarkSessionRunningEvenWhenSummaryModifiedTimeLags() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("antigravity-wal-input-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let databaseURL = root.appendingPathComponent("conversation_summaries.db")
+        try createSummaryDatabaseWithUserInputColumn(at: databaseURL)
+
+        let conversations = root.appendingPathComponent("conversations", isDirectory: true)
+        try FileManager.default.createDirectory(at: conversations, withIntermediateDirectories: true)
+
+        let now = AntigravityConversationDiscovery.parseTimestamp("2026-12-03 08:10:00+00:00")!
+        let staleDbDate = now.addingTimeInterval(-1_800)
+        let recentDate = now.addingTimeInterval(-2)
+
+        for id in ["conv-wal-live", "conv-wal-empty"] {
+            let dbFile = conversations.appendingPathComponent("\(id).db")
+            try Data("base".utf8).write(to: dbFile)
+            try FileManager.default.setAttributes([.modificationDate: staleDbDate], ofItemAtPath: dbFile.path)
+        }
+
+        let liveWal = conversations.appendingPathComponent("conv-wal-live.db-wal")
+        try Data("wal-frame".utf8).write(to: liveWal)
+        try FileManager.default.setAttributes([.modificationDate: recentDate], ofItemAtPath: liveWal.path)
+
+        let emptyWal = conversations.appendingPathComponent("conv-wal-empty.db-wal")
+        try Data().write(to: emptyWal)
+        try FileManager.default.setAttributes([.modificationDate: recentDate], ofItemAtPath: emptyWal.path)
+
+        let sessions = AntigravityConversationDiscovery(
+            databaseURL: databaseURL,
+            conversationsDirectory: conversations
+        ).discoverRecentSessions(within: 86_400, now: now)
+
+        let prompted = try #require(sessions.first { $0.id == "conv-prompted" })
+        let expectedPromptDate = AntigravityConversationDiscovery.parseTimestamp("2026-12-03 08:09:30+00:00")!
+        #expect(prompted.phase == .running)
+        #expect(abs(prompted.updatedAt.timeIntervalSince(expectedPromptDate)) < 1)
+
+        let walLive = try #require(sessions.first { $0.id == "conv-wal-live" })
+        #expect(walLive.phase == .running)
+        #expect(abs(walLive.updatedAt.timeIntervalSince(recentDate)) < 1)
+
+        let walEmpty = try #require(sessions.first { $0.id == "conv-wal-empty" })
+        #expect(walEmpty.phase == .completed)
+    }
+
+    private func createSummaryDatabaseWithUserInputColumn(at url: URL) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
+            throw NSError(domain: "AntigravityDiscoveryFixture", code: 1)
+        }
+        defer { sqlite3_close(db) }
+
+        let schema = """
+        CREATE TABLE conversation_summaries (
+            conversation_id text PRIMARY KEY,
+            title text NOT NULL DEFAULT '',
+            preview text NOT NULL DEFAULT '',
+            last_modified_time text NOT NULL,
+            last_user_input_time text NOT NULL DEFAULT '',
+            workspace_uris text NOT NULL DEFAULT '',
+            status text NOT NULL DEFAULT '',
+            killed integer NOT NULL DEFAULT 0,
+            nesting_depth integer NOT NULL DEFAULT 0,
+            not_fully_idle integer NOT NULL DEFAULT 0
+        );
+        """
+        guard sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK else {
+            throw NSError(domain: "AntigravityDiscoveryFixture", code: 2)
+        }
+
+        let rows = [
+            "('conv-prompted', 'Chat', 'Thinking', '2026-12-03 08:01:00+00:00', '2026-12-03 08:09:30+00:00', '[]', 'CASCADE_RUN_STATUS_RUNNING', 0, 0, 1)",
+            "('conv-wal-live', 'Live WAL', '', '2026-12-03 08:00:00+00:00', '0001-01-01 00:00:00+00:00', '[]', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 0)",
+            "('conv-wal-empty', 'Empty WAL', '', '2026-12-03 08:00:00+00:00', '0001-01-01 00:00:00+00:00', '[]', 'CASCADE_RUN_STATUS_IDLE', 0, 0, 0)",
+        ]
+        for row in rows {
+            let sql = "INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, last_user_input_time, workspace_uris, status, killed, nesting_depth, not_fully_idle) VALUES \(row);"
+            guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
+                throw NSError(domain: "AntigravityDiscoveryFixture", code: 3)
+            }
+        }
+    }
+
     private func createSummaryDatabase(at url: URL) throws {
         var db: OpaquePointer?
         guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {

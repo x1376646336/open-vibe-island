@@ -72,6 +72,7 @@ final class AntigravityStatusMonitor: @unchecked Sendable {
         let database = discovery.databaseURL
         watch(database)
         watch(URL(fileURLWithPath: database.path + "-wal"))
+        watch(URL(fileURLWithPath: database.path + "-shm"))
         watch(discovery.conversationsDirectory)
     }
 

@@ -102,6 +102,7 @@ struct IslandPanelView: View {
     private static let minimumRightUsageLaneWidth: CGFloat = 58
 
     var model: AppModel
+    var renderGeneration: UInt64 = 0
     private var lang: LanguageManager { model.lang }
 
     @State private var isHovering = false

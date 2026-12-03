@@ -2056,7 +2056,7 @@ final class AppModel {
     private func publishClosedIslandIfPhaseChanged() {
         guard hasFinishedInit else { return }
         let signature = state.sessions
-            .map { "\($0.id)|\($0.phase.rawValue)|\($0.isSessionEnded)" }
+            .map { "\($0.id)|\($0.phase.rawValue)|\($0.isProcessAlive)|\($0.isSessionEnded)" }
             .sorted()
             .joined(separator: "\n")
         guard signature != renderedPhaseSignature else { return }
@@ -2069,6 +2069,11 @@ final class AppModel {
 
 
     private var sessionBuckets: (primary: [AgentSession], overflow: [AgentSession]) {
+        // Touch @Observable properties before checking the cache so SwiftUI
+        // views reading derived properties after synchronizeSelection() still
+        // register dependencies on future state or threshold changes.
+        _ = state
+        _ = completedStaleThreshold
         if let cached = _cachedSessionBuckets {
             return cached
         }

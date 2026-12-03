@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import os
 import Testing
 @testable import OpenIslandApp
 import OpenIslandCore
@@ -1742,6 +1744,35 @@ struct AppModelSessionListTests {
         #expect(NotificationSoundService.bundledSoundURL(named: "ox-start") != nil)
         #expect(NotificationSoundService.bundledSoundURL(named: "ox-waiting") != nil)
         #expect(NotificationSoundService.bundledSoundURL(named: "ox-completed") != nil)
+    }
+
+    @Test
+    @MainActor
+    func islandClosedModeRemainsObservableEvenAfterSessionBucketCacheWarmup() {
+        let model = AppModel()
+        var completed = listSession(id: "ag-conv", phase: .completed, updatedAt: Date(timeIntervalSince1970: 1_000))
+        completed.isProcessAlive = true
+        model.state = SessionState(sessions: [completed])
+
+        // Simulate background selection sync warming `_cachedSessionBuckets`
+        // before SwiftUI evaluates the closed island body.
+        #expect(model.surfacedSessions.map(\.id) == ["ag-conv"])
+        #expect(model.islandClosedMode == .idle)
+
+        let observedChange = OSAllocatedUnfairLock(initialState: false)
+        let closedModeBefore = withObservationTracking {
+            model.islandClosedMode
+        } onChange: {
+            observedChange.withLock { $0 = true }
+        }
+        #expect(closedModeBefore == .idle)
+
+        var running = listSession(id: "ag-conv", phase: .running, updatedAt: Date(timeIntervalSince1970: 1_010))
+        running.isProcessAlive = true
+        model.state = SessionState(sessions: [running])
+
+        #expect(observedChange.withLock { $0 })
+        #expect(model.islandClosedMode == .running)
     }
 
     private func placementDiagnostics(mode: OverlayPlacementMode) -> OverlayPlacementDiagnostics {

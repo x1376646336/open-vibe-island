@@ -44,7 +44,12 @@ public struct AntigravityConversationDiscovery: Sendable {
         guard limit > 0 else { return [] }
         let cutoff = now.addingTimeInterval(-cutoffInterval)
         return readSummaries(limit: limit).compactMap { row in
-            guard let updatedAt = Self.parseTimestamp(row.lastModified), updatedAt >= cutoff else {
+            guard let modifiedAt = Self.parseTimestamp(row.lastModified) else {
+                return nil
+            }
+            let userInputAt = row.lastUserInputTime.flatMap(Self.parseTimestamp)
+            let updatedAt = max(modifiedAt, userInputAt ?? .distantPast)
+            guard updatedAt >= cutoff else {
                 return nil
             }
             return Self.session(
@@ -108,6 +113,7 @@ public struct AntigravityConversationDiscovery: Sendable {
         var preview: String
         var status: String
         var lastModified: String
+        var lastUserInputTime: String?
         var workspaceURIs: String
         var notFullyIdle: Bool
     }
@@ -122,11 +128,14 @@ public struct AntigravityConversationDiscovery: Sendable {
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 200)
 
+        let hasUserInputColumn = Self.tableHasColumn("last_user_input_time", in: db)
+        let userInputSelect = hasUserInputColumn ? "last_user_input_time" : "''"
+        let orderByExpr = hasUserInputColumn ? "MAX(last_modified_time, last_user_input_time)" : "last_modified_time"
         let sql = """
-        SELECT conversation_id, title, preview, status, last_modified_time, workspace_uris, not_fully_idle
+        SELECT conversation_id, title, preview, status, last_modified_time, \(userInputSelect), workspace_uris, not_fully_idle
         FROM conversation_summaries
         WHERE killed = 0 AND nesting_depth = 0
-        ORDER BY last_modified_time DESC
+        ORDER BY \(orderByExpr) DESC
         LIMIT ?;
         """
         var statement: OpaquePointer?
@@ -148,17 +157,52 @@ public struct AntigravityConversationDiscovery: Sendable {
                     preview: Self.columnText(statement, 2) ?? "",
                     status: Self.columnText(statement, 3) ?? "",
                     lastModified: Self.columnText(statement, 4) ?? "",
-                    workspaceURIs: Self.columnText(statement, 5) ?? "",
-                    notFullyIdle: sqlite3_column_int(statement, 6) != 0
+                    lastUserInputTime: Self.columnText(statement, 5),
+                    workspaceURIs: Self.columnText(statement, 6) ?? "",
+                    notFullyIdle: sqlite3_column_int(statement, 7) != 0
                 )
             )
         }
         return rows
     }
 
+    private static func tableHasColumn(_ columnName: String, in db: OpaquePointer) -> Bool {
+        let pragma = "PRAGMA table_info(conversation_summaries);"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, pragma, -1, &statement, nil) == SQLITE_OK, let statement else {
+            return false
+        }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if Self.columnText(statement, 1) == columnName {
+                return true
+            }
+        }
+        return false
+    }
+
     private func conversationModifiedAt(for conversationID: String) -> Date? {
-        let url = conversationsDirectory.appendingPathComponent("\(conversationID).db")
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+        let baseURL = conversationsDirectory.appendingPathComponent("\(conversationID).db")
+        let walURL = conversationsDirectory.appendingPathComponent("\(conversationID).db-wal")
+        let dbDate = Self.contentModificationDate(at: baseURL, requireNonEmpty: false)
+        let walDate = Self.contentModificationDate(at: walURL, requireNonEmpty: true)
+        switch (dbDate, walDate) {
+        case let (a?, b?):
+            return max(a, b)
+        case let (a?, nil):
+            return a
+        case let (nil, b?):
+            return b
+        case (nil, nil):
+            return nil
+        }
+    }
+
+    private static func contentModificationDate(at url: URL, requireNonEmpty: Bool) -> Date? {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        if requireNonEmpty, (values?.fileSize ?? 0) <= 0 {
+            return nil
+        }
         return values?.contentModificationDate
     }
 
