@@ -577,13 +577,14 @@ struct AppModelSessionListTests {
     }
 
     @Test
-    func bridgeNotificationIsSuppressedWhenSessionIsAlreadyFrontmost() async throws {
+    func bridgeApprovalStillOpensWhenSessionIsAlreadyFrontmost() {
         let now = Date(timeIntervalSince1970: 2_000)
         let model = AppModel(
             isNotificationSessionAlreadyFrontmost: { session in
                 session.id == "frontmost-session"
             }
         )
+        model.suppressFrontmostNotifications = true
         model.notchStatus = .closed
         model.notchOpenReason = nil
         model.state = SessionState(
@@ -617,14 +618,9 @@ struct AppModelSessionListTests {
             ingress: .bridge
         )
 
-        for _ in 0..<20 {
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(10))
-        }
-
-        #expect(model.notchStatus == .closed)
-        #expect(model.notchOpenReason == nil)
-        #expect(model.islandSurface == .sessionList())
+        #expect(model.notchStatus == .opened)
+        #expect(model.notchOpenReason == .notification)
+        #expect(model.islandSurface == .sessionList(actionableSessionID: "frontmost-session"))
     }
 
     @Test
@@ -1116,7 +1112,9 @@ struct AppModelSessionListTests {
         let aliveIDs = model.monitoring.sessionIDsWithAliveProcesses(
             activeProcesses: [], isCodexAppRunning: true
         )
-        #expect(aliveIDs.contains(expired.id) == hasNewActivity)
+        // An open Codex.app thread stays listed after the turn goes idle.
+        // Age alone must not drop it, or rediscovery flashes the row back in.
+        #expect(aliveIDs.contains(expired.id))
     }
 
     @Test(arguments: [false, true])

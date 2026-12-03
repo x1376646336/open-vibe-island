@@ -31,11 +31,10 @@ final class CodexAppServerCoordinator {
     @ObservationIgnored
     var isSessionTracked: ((String) -> Bool)?
 
-    /// Returns the current tracked phase for a session so idle/error status
-    /// updates don't overwrite an already-completed turn summary or re-trigger
-    /// `wasAlreadyCompleted` guards before `turnCompleted` / rollout completion arrives.
+    /// Current island phase for a thread. Turn-end events must not emit
+    /// another completion card when the thread is already settled.
     @ObservationIgnored
-    var sessionPhaseAccessor: ((String) -> SessionPhase?)?
+    var sessionPhase: ((String) -> SessionPhase?)?
 
     private(set) var isConnected = false
 
@@ -163,28 +162,14 @@ final class CodexAppServerCoordinator {
                     ))
                 }
             case .idle:
-                // Idle means "between turns" in the same thread — emit a turn-level
-                // completion (without `isSessionEnd`) when transitioning out of active
-                // work so notifications fire instead of getting masked by `wasAlreadyCompleted`.
-                guard sessionPhaseAccessor?(threadId) != .completed else { break }
-                onEvent?(.sessionCompleted(
-                    SessionCompleted(
-                        sessionID: threadId,
-                        summary: "Turn completed.",
-                        timestamp: .now
-                    )
-                ))
+                // Idle means "between turns". Emit a turn completion card
+                // without ending the thread. A plain activity update would
+                // mark the row completed and then swallow the real banner.
+                emitTurnCompletion(sessionID: threadId, summary: "Turn completed.")
             case .systemError:
                 // Quota limits and other hard failures can leave the thread in
                 // systemError without a turn/completed notification.
-                guard sessionPhaseAccessor?(threadId) != .completed else { break }
-                onEvent?(.sessionCompleted(
-                    SessionCompleted(
-                        sessionID: threadId,
-                        summary: "Turn failed.",
-                        timestamp: .now
-                    )
-                ))
+                emitTurnCompletion(sessionID: threadId, summary: "Turn failed.")
             case .notLoaded:
                 break
             }
@@ -217,10 +202,9 @@ final class CodexAppServerCoordinator {
             ))
 
         case .turnCompleted(let threadId, let turn):
-            // A turn completing doesn't end the thread (omit `isSessionEnd` so the
-            // row stays visible), while emitting `.sessionCompleted` triggers the
-            // completion banner + sound immediately instead of letting an earlier
-            // `.activityUpdated(phase: .completed)` poison `wasAlreadyCompleted`.
+            // A turn completing doesn't end the thread. Emit sessionCompleted
+            // without isSessionEnd so the row stays and the completion card
+            // can open. thread/closed remains the session teardown.
             if turn.status == .inProgress {
                 onEvent?(.activityUpdated(
                     SessionActivityUpdated(
@@ -240,14 +224,11 @@ final class CodexAppServerCoordinator {
             case .failed: summary = "Turn failed."
             case .inProgress: summary = "Turn in progress."
             }
-            onEvent?(.sessionCompleted(
-                SessionCompleted(
-                    sessionID: threadId,
-                    summary: summary,
-                    timestamp: .now,
-                    isInterrupt: turn.status == .interrupted ? true : nil
-                )
-            ))
+            emitTurnCompletion(
+                sessionID: threadId,
+                summary: summary,
+                isInterrupt: turn.status == .interrupted
+            )
 
         case .unknown:
             break
@@ -255,6 +236,20 @@ final class CodexAppServerCoordinator {
     }
 
     // MARK: - Helpers
+
+    /// Turn-level completion. Skips a second card when the thread is already
+    /// completed, and does not set `isSessionEnd`.
+    private func emitTurnCompletion(sessionID: String, summary: String, isInterrupt: Bool = false) {
+        guard sessionPhase?(sessionID) != .completed else { return }
+        onEvent?(.sessionCompleted(
+            SessionCompleted(
+                sessionID: sessionID,
+                summary: summary,
+                timestamp: .now,
+                isInterrupt: isInterrupt ? true : nil
+            )
+        ))
+    }
 
     private func emitSessionStarted(from thread: CodexThread) {
         let workspaceName = URL(fileURLWithPath: thread.cwd).lastPathComponent

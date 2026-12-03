@@ -149,6 +149,16 @@ public struct SessionState: Equatable, Sendable {
                 return
             }
 
+            // An unanswered approval or question is the blocking surface.
+            // A completion event must not erase it. Session teardown still wins.
+            if payload.isSessionEnd != true,
+               session.phase.requiresAttention,
+               session.permissionRequest != nil || session.questionPrompt != nil {
+                session.updatedAt = payload.timestamp
+                upsert(session)
+                return
+            }
+
             session.phase = .completed
             session.summary = payload.summary
             session.permissionRequest = nil

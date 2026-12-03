@@ -194,6 +194,7 @@ final class OverlayUICoordinator {
                 self?.autoCollapseSurfaceHasBeenEntered = false
                 self?.isPointerInsideIslandSurface = false
                 self?.appModel?.measuredNotificationContentHeight = 0
+                self?.appModel?.replayQueuedNotifications()
             }
         )
     }
@@ -306,6 +307,7 @@ final class OverlayUICoordinator {
     }
 
     func refreshOverlayPlacementIfVisible() {
+        guard isOverlayVisible else { return }
         refreshOverlayPlacement()
     }
 
@@ -363,11 +365,13 @@ final class OverlayUICoordinator {
         isPointerInsideIslandSurface = false
 
         guard shouldAutoCollapseOnMouseLeave else {
+            appModel?.replayQueuedNotifications()
             return
         }
 
         guard !autoCollapseOnMouseLeaveRequiresPriorSurfaceEntry
                 || autoCollapseSurfaceHasBeenEntered else {
+            appModel?.replayQueuedNotifications()
             return
         }
 

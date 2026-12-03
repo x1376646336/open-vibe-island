@@ -67,7 +67,6 @@ jobs:
       # Bundle structure is verified inside package-app.sh itself.
       # No separate verify step needed — the script exits non-zero on
       # missing files.
-
       - name: Upload package artifacts
         uses: actions/upload-artifact@v4
         with:

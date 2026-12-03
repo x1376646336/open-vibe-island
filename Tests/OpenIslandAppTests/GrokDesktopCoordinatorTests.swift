@@ -425,7 +425,7 @@ struct GrokDesktopCoordinatorTests {
         let box = CodexBox()
         let coordinator = CodexAppServerCoordinator()
         coordinator.isSessionTracked = { id in box.state.session(id: id) != nil }
-        coordinator.sessionPhaseAccessor = { id in box.state.session(id: id)?.phase }
+        coordinator.sessionPhase = { id in box.state.session(id: id)?.phase }
         coordinator.onEvent = { event in
             box.emitted.append(event)
             box.state.apply(event)
