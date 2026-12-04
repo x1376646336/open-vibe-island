@@ -1444,6 +1444,55 @@ struct SessionStateTests {
     }
 
     @Test
+    func codexHookInstallerDoesNotReportThirdPartyHooksAsManaged() throws {
+        let thirdPartyOnly = """
+        {
+          "hooks": {
+            "PermissionRequest": [
+              {
+                "hooks": [
+                  {
+                    "command": "/Users/test/.ping-island/bin/ping-island-bridge --source codex",
+                    "timeout": 86400,
+                    "type": "command"
+                  }
+                ],
+                "matcher": "*"
+              }
+            ],
+            "Stop": [
+              {
+                "hooks": [
+                  {
+                    "command": "'/Users/test/.vibe-island/bin/vibe-island-bridge' --source codex",
+                    "timeout": 5
+                  }
+                ]
+              }
+            ]
+          }
+        }
+        """.data(using: .utf8)
+
+        let managedCommand = CodexHookInstaller.hookCommand(for: "/tmp/OpenIslandHooks")
+        #expect(!CodexHookInstaller.managedHooksPresent(in: thirdPartyOnly, managedCommand: managedCommand))
+
+        let uninstall = try CodexHookInstaller.uninstallHooksJSON(
+            existingData: thirdPartyOnly,
+            managedCommand: managedCommand
+        )
+        #expect(!uninstall.changed)
+        #expect(uninstall.hasRemainingHooks)
+
+        let installed = try CodexHookInstaller.installHooksJSON(
+            existingData: thirdPartyOnly,
+            hookCommand: managedCommand
+        )
+        #expect(installed.changed)
+        #expect(CodexHookInstaller.managedHooksPresent(in: installed.contents, managedCommand: managedCommand))
+    }
+
+    @Test
     func codexHookInstallerEnablesAndRemovesFeatureFlag() {
         let initialConfig = """
         personality = "pragmatic"

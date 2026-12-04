@@ -738,6 +738,12 @@ public struct CodexRolloutSnapshot: Equatable, Sendable {
     public var lastAssistantMessage: String?
     public var currentTool: String?
     public var currentCommandPreview: String?
+    public var pendingApprovalTool: String?
+    public var pendingApprovalTarget: String?
+    public var pendingQuestionTitle: String?
+    public var pendingQuestionOptions: [String]
+    public var pendingQuestionItems: [QuestionPromptItem]
+    public var pendingAsyncQuestionCallID: String?
     public var isCompleted: Bool
     public var isInterrupted: Bool
 
@@ -750,6 +756,12 @@ public struct CodexRolloutSnapshot: Equatable, Sendable {
         lastAssistantMessage: String? = nil,
         currentTool: String? = nil,
         currentCommandPreview: String? = nil,
+        pendingApprovalTool: String? = nil,
+        pendingApprovalTarget: String? = nil,
+        pendingQuestionTitle: String? = nil,
+        pendingQuestionOptions: [String] = [],
+        pendingQuestionItems: [QuestionPromptItem] = [],
+        pendingAsyncQuestionCallID: String? = nil,
         isCompleted: Bool = false,
         isInterrupted: Bool = false
     ) {
@@ -761,6 +773,12 @@ public struct CodexRolloutSnapshot: Equatable, Sendable {
         self.lastAssistantMessage = lastAssistantMessage
         self.currentTool = currentTool
         self.currentCommandPreview = currentCommandPreview
+        self.pendingApprovalTool = pendingApprovalTool
+        self.pendingApprovalTarget = pendingApprovalTarget
+        self.pendingQuestionTitle = pendingQuestionTitle
+        self.pendingQuestionOptions = pendingQuestionOptions
+        self.pendingQuestionItems = pendingQuestionItems
+        self.pendingAsyncQuestionCallID = pendingAsyncQuestionCallID
         self.isCompleted = isCompleted
         self.isInterrupted = isInterrupted
     }
@@ -846,6 +864,21 @@ public enum CodexRolloutReducer {
         let oldInterrupted = oldSnapshot?.isInterrupted ?? false
         let newSummary = newSnapshot.summary ?? oldSummary ?? "Codex updated the current turn."
 
+        if let oldPhase,
+           oldPhase == .waitingForApproval || oldPhase == .waitingForAnswer,
+           newSnapshot.phase != oldPhase,
+           newSnapshot.phase == .running || newSnapshot.isCompleted {
+            events.append(
+                .actionableStateResolved(
+                    ActionableStateResolved(
+                        sessionID: sessionID,
+                        summary: newSummary,
+                        timestamp: timestamp
+                    )
+                )
+            )
+        }
+
         if newSnapshot.isCompleted {
             if !oldCompleted || oldSummary != newSummary || oldInterrupted != newSnapshot.isInterrupted {
                 events.append(
@@ -855,6 +888,40 @@ public enum CodexRolloutReducer {
                             summary: newSummary,
                             timestamp: timestamp,
                             isInterrupt: newSnapshot.isInterrupted
+                        )
+                    )
+                )
+            }
+        } else if newSnapshot.phase == .waitingForApproval {
+            if oldPhase != .waitingForApproval || oldSummary != newSummary {
+                events.append(
+                    .permissionRequested(
+                        PermissionRequested(
+                            sessionID: sessionID,
+                            request: PermissionRequest(
+                                title: newSnapshot.pendingApprovalTool.map { "Approve \(readableToolName($0))" } ?? "Approval Required",
+                                summary: newSummary,
+                                affectedPath: newSnapshot.pendingApprovalTarget ?? "",
+                                toolName: newSnapshot.pendingApprovalTool,
+                                requiresTerminalApproval: true
+                            ),
+                            timestamp: timestamp
+                        )
+                    )
+                )
+            }
+        } else if newSnapshot.phase == .waitingForAnswer {
+            if oldPhase != .waitingForAnswer || oldSummary != newSummary {
+                let promptTitle = newSnapshot.pendingQuestionTitle ?? newSummary
+                let prompt = newSnapshot.pendingQuestionItems.isEmpty
+                    ? QuestionPrompt(title: promptTitle, options: newSnapshot.pendingQuestionOptions)
+                    : QuestionPrompt(title: promptTitle, questions: newSnapshot.pendingQuestionItems)
+                events.append(
+                    .questionAsked(
+                        QuestionAsked(
+                            sessionID: sessionID,
+                            prompt: prompt,
+                            timestamp: timestamp
                         )
                     )
                 )
@@ -882,6 +949,7 @@ public enum CodexRolloutReducer {
     ) {
         switch payload["type"] as? String {
         case "task_started", "turn_started":
+            clearPendingPrompts(in: &snapshot)
             snapshot.phase = .running
             snapshot.isCompleted = false
             snapshot.isInterrupted = false
@@ -901,6 +969,7 @@ public enum CodexRolloutReducer {
             applyAssistantMessage(message, timestamp: timestamp, to: &snapshot)
             return
         case "task_complete", "turn_complete":
+            clearPendingPrompts(in: &snapshot)
             snapshot.currentTool = nil
             snapshot.currentCommandPreview = nil
             snapshot.phase = .completed
@@ -914,6 +983,7 @@ public enum CodexRolloutReducer {
                 snapshot.summary = snapshot.summary ?? "Codex completed the turn."
             }
         case "turn_aborted":
+            clearPendingPrompts(in: &snapshot)
             snapshot.currentTool = nil
             snapshot.currentCommandPreview = nil
             snapshot.phase = .completed
@@ -987,15 +1057,31 @@ public enum CodexRolloutReducer {
         case "plan_update":
             applyToolActivity("update_plan", preview: nil, to: &snapshot)
         case "request_user_input", "elicitation_request":
+            let parsed = parseQuestionRequest(from: payload)
             applyQuestionRequest(
-                summary: clipped(payload["prompt"] as? String)
+                summary: parsed?.title
+                    ?? clipped(payload["prompt"] as? String)
                     ?? clipped(payload["message"] as? String),
+                options: parsed?.options ?? [],
+                items: parsed?.items ?? [],
                 to: &snapshot
             )
-        case "exec_approval_request", "apply_patch_approval_request", "request_permissions":
+        case let eventType where eventType == "exec_approval_request"
+            || eventType == "apply_patch_approval_request"
+            || eventType == "request_permissions":
+            let approvalTool: String? = switch eventType {
+            case "exec_approval_request": "exec_command"
+            case "apply_patch_approval_request": "apply_patch"
+            default: clipped(payload["tool"] as? String)
+            }
+            let approvalTarget = commandPreview(fromCommandValue: payload["command"])
+                ?? clipped(payload["cwd"] as? String)
+                ?? clipped(payload["reason"] as? String)
             applyApprovalRequest(
                 summary: clipped(payload["reason"] as? String)
                     ?? clipped(payload["message"] as? String),
+                toolName: approvalTool,
+                target: approvalTarget,
                 to: &snapshot
             )
         case "context_compacted":
@@ -1056,6 +1142,7 @@ public enum CodexRolloutReducer {
     }
 
     private static func markRateLimitReached(on snapshot: inout CodexRolloutSnapshot) {
+        clearPendingPrompts(in: &snapshot)
         snapshot.currentTool = nil
         snapshot.currentCommandPreview = nil
         snapshot.phase = .completed
@@ -1113,11 +1200,25 @@ public enum CodexRolloutReducer {
                 return
             }
 
-            applyToolActivity(
-                toolName,
-                preview: commandPreview(for: toolName, payload: payload),
-                to: &snapshot
-            )
+            if toolName == "request_user_input" || toolName == "request_user_input_async" {
+                let parsed = decodedArguments(from: payload).flatMap(parseQuestionRequest(from:))
+                let asyncCallID = toolName == "request_user_input_async"
+                    ? clipped(payload["call_id"] as? String)
+                    : nil
+                applyQuestionRequest(
+                    summary: parsed?.title,
+                    options: parsed?.options ?? [],
+                    items: parsed?.items ?? [],
+                    asyncCallID: asyncCallID,
+                    to: &snapshot
+                )
+            } else {
+                applyToolActivity(
+                    toolName,
+                    preview: commandPreview(for: toolName, payload: payload),
+                    to: &snapshot
+                )
+            }
         case "local_shell_call":
             applyToolActivity(
                 "exec_command",
@@ -1155,6 +1256,15 @@ public enum CodexRolloutReducer {
         }
     }
 
+    private static func clearPendingPrompts(in snapshot: inout CodexRolloutSnapshot) {
+        snapshot.pendingApprovalTool = nil
+        snapshot.pendingApprovalTarget = nil
+        snapshot.pendingQuestionTitle = nil
+        snapshot.pendingQuestionOptions = []
+        snapshot.pendingQuestionItems = []
+        snapshot.pendingAsyncQuestionCallID = nil
+    }
+
     private static func applyToolActivity(
         _ toolName: String,
         preview: String?,
@@ -1167,6 +1277,14 @@ public enum CodexRolloutReducer {
             return
         }
 
+        // An unanswered async user-input prompt remains active while background tools continue.
+        guard snapshot.pendingAsyncQuestionCallID == nil else {
+            snapshot.currentTool = toolName
+            snapshot.currentCommandPreview = preview
+            return
+        }
+
+        clearPendingPrompts(in: &snapshot)
         snapshot.currentTool = toolName
         snapshot.currentCommandPreview = preview
         snapshot.phase = .running
@@ -1180,6 +1298,13 @@ public enum CodexRolloutReducer {
             return
         }
 
+        guard snapshot.pendingAsyncQuestionCallID == nil else {
+            snapshot.currentTool = nil
+            snapshot.currentCommandPreview = nil
+            return
+        }
+
+        clearPendingPrompts(in: &snapshot)
         snapshot.currentTool = nil
         snapshot.currentCommandPreview = nil
         snapshot.phase = .running
@@ -1188,30 +1313,98 @@ public enum CodexRolloutReducer {
         snapshot.summary = "Thinking."
     }
 
-    private static func applyApprovalRequest(summary: String?, to snapshot: inout CodexRolloutSnapshot) {
+    private static func applyApprovalRequest(
+        summary: String?,
+        toolName: String? = nil,
+        target: String? = nil,
+        to snapshot: inout CodexRolloutSnapshot
+    ) {
         guard !snapshot.isCompleted else {
             return
         }
 
+        clearPendingPrompts(in: &snapshot)
         snapshot.currentTool = nil
         snapshot.currentCommandPreview = nil
+        snapshot.pendingApprovalTool = toolName
+        snapshot.pendingApprovalTarget = target
         snapshot.phase = .waitingForApproval
         snapshot.isCompleted = false
         snapshot.isInterrupted = false
         snapshot.summary = summary ?? "Approval needed."
     }
 
-    private static func applyQuestionRequest(summary: String?, to snapshot: inout CodexRolloutSnapshot) {
+    private static func applyQuestionRequest(
+        summary: String?,
+        options: [String] = [],
+        items: [QuestionPromptItem] = [],
+        asyncCallID: String? = nil,
+        to snapshot: inout CodexRolloutSnapshot
+    ) {
         guard !snapshot.isCompleted else {
             return
         }
 
+        clearPendingPrompts(in: &snapshot)
         snapshot.currentTool = nil
         snapshot.currentCommandPreview = nil
+        let resolvedSummary = summary ?? "Answer needed."
+        snapshot.pendingQuestionTitle = resolvedSummary
+        snapshot.pendingQuestionOptions = options
+        snapshot.pendingQuestionItems = items
+        snapshot.pendingAsyncQuestionCallID = asyncCallID
         snapshot.phase = .waitingForAnswer
         snapshot.isCompleted = false
         snapshot.isInterrupted = false
-        snapshot.summary = summary ?? "Answer needed."
+        snapshot.summary = resolvedSummary
+    }
+
+    private static func parseQuestionRequest(
+        from object: [String: Any]
+    ) -> (title: String, items: [QuestionPromptItem], options: [String])? {
+        if let rawQuestions = object["questions"] as? [[String: Any]], !rawQuestions.isEmpty {
+            let items = rawQuestions.compactMap { raw -> QuestionPromptItem? in
+                let questionText = clipped(raw["question"] as? String)
+                    ?? clipped(raw["title"] as? String)
+                guard let questionText else { return nil }
+
+                let header = clipped(raw["header"] as? String)
+                    ?? clipped(raw["id"] as? String)
+                    ?? "Codex"
+                let options: [QuestionOption] = (raw["options"] as? [Any] ?? []).compactMap { entry in
+                    if let text = clipped(entry as? String) {
+                        return QuestionOption(label: text)
+                    }
+                    if let optionDict = entry as? [String: Any],
+                       let label = clipped(optionDict["label"] as? String) {
+                        let description = (optionDict["description"] as? String) ?? ""
+                        return QuestionOption(label: label, description: description)
+                    }
+                    return nil
+                }
+                let multiSelect = (raw["multiSelect"] as? Bool) ?? false
+                return QuestionPromptItem(
+                    question: questionText,
+                    header: header,
+                    options: options,
+                    multiSelect: multiSelect
+                )
+            }
+            if let first = items.first {
+                return (
+                    title: first.question,
+                    items: items,
+                    options: first.options.map(\.label)
+                )
+            }
+        }
+
+        if let title = clipped(object["prompt"] as? String)
+            ?? clipped(object["question"] as? String)
+            ?? clipped(object["message"] as? String) {
+            return (title: title, items: [], options: [])
+        }
+        return nil
     }
 
     private static func applyUserMessage(
@@ -1219,6 +1412,7 @@ public enum CodexRolloutReducer {
         timestamp: Date?,
         to snapshot: inout CodexRolloutSnapshot
     ) {
+        clearPendingPrompts(in: &snapshot)
         snapshot.initialUserPrompt = snapshot.initialUserPrompt ?? message
         snapshot.lastUserPrompt = message
         snapshot.currentTool = nil
@@ -1239,15 +1433,19 @@ public enum CodexRolloutReducer {
         to snapshot: inout CodexRolloutSnapshot
     ) {
         snapshot.lastAssistantMessage = message
-        snapshot.summary = message
+        if snapshot.pendingAsyncQuestionCallID == nil {
+            snapshot.summary = message
+        }
 
         if !snapshot.isCompleted, isTerminalFailureMessage(message) {
+            clearPendingPrompts(in: &snapshot)
+            snapshot.summary = message
             snapshot.currentTool = nil
             snapshot.currentCommandPreview = nil
             snapshot.phase = .completed
             snapshot.isCompleted = true
             snapshot.isInterrupted = false
-        } else if !snapshot.isCompleted {
+        } else if !snapshot.isCompleted, snapshot.pendingAsyncQuestionCallID == nil {
             // After task_complete, the JSONL may still contain trailing
             // response_item entries (the final assistant message). These should
             // update content but NOT reset the completion state — only a new

@@ -149,13 +149,39 @@ public enum CodexHookInstaller {
             }
         }
 
+        if !mutated {
+            let trimmedExisting = String(decoding: existingData, as: UTF8.self)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return CodexHookFileMutation(
+                contents: trimmedExisting.isEmpty ? nil : existingData,
+                changed: false,
+                hasRemainingHooks: !hooksObject.isEmpty
+            )
+        }
+
         if hooksObject.isEmpty {
             return CodexHookFileMutation(contents: nil, changed: mutated, hasRemainingHooks: false)
         }
 
         rootObject["hooks"] = hooksObject
         let data = try serialize(rootObject)
-        return CodexHookFileMutation(contents: data, changed: mutated || data != existingData, hasRemainingHooks: true)
+        return CodexHookFileMutation(contents: data, changed: true, hasRemainingHooks: true)
+    }
+
+    public static func managedHooksPresent(
+        in data: Data?,
+        managedCommand: String?
+    ) -> Bool {
+        guard let data,
+              let rootObject = try? loadRootObject(from: data),
+              let hooksObject = rootObject["hooks"] as? [String: Any] else {
+            return false
+        }
+
+        return eventSpecs.allSatisfy { spec in
+            let groups = hooksObject[spec.name] as? [Any] ?? []
+            return containsManagedHook(in: groups, managedCommand: managedCommand)
+        }
     }
 
     /// Enables the current Codex hooks feature flag and migrates the legacy flag when present.

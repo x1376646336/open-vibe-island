@@ -650,6 +650,157 @@ struct CodexSessionTrackingTests {
     }
 
     @Test
+    func codexRolloutReducerEmitsApprovalQuestionAndResolutionEvents() {
+        let start = CodexRolloutReducer.snapshot(for: [
+            rolloutLine(
+                timestamp: "2026-12-04T07:00:00.000Z",
+                type: "event_msg",
+                payload: ["type": "user_message", "message": "Check permissions"]
+            ),
+        ])
+
+        var approval = start
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:00:02.000Z",
+                type: "event_msg",
+                payload: [
+                    "type": "exec_approval_request",
+                    "reason": "Run rm -rf build",
+                    "command": ["zsh", "-lc", "rm -rf build"],
+                ]
+            ),
+            to: &approval
+        )
+        let approvalEvents = CodexRolloutReducer.events(
+            from: start,
+            to: approval,
+            sessionID: "codex-approval",
+            transcriptPath: "/tmp/rollout.jsonl"
+        )
+        #expect(approval.phase == .waitingForApproval)
+        #expect(approvalEvents.contains(where: {
+            if case let .permissionRequested(req) = $0 {
+                return req.request.summary == "Run rm -rf build"
+                    && req.request.requiresTerminalApproval
+            }
+            return false
+        }))
+
+        var resumed = approval
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:00:05.000Z",
+                type: "event_msg",
+                payload: ["type": "exec_command_begin", "command": ["zsh", "-lc", "rm -rf build"]]
+            ),
+            to: &resumed
+        )
+        let resolvedEvents = CodexRolloutReducer.events(
+            from: approval,
+            to: resumed,
+            sessionID: "codex-approval",
+            transcriptPath: "/tmp/rollout.jsonl"
+        )
+        #expect(resumed.phase == .running)
+        #expect(resolvedEvents.contains(where: {
+            if case .actionableStateResolved = $0 { return true }
+            return false
+        }))
+    }
+
+    @Test
+    func codexRolloutReducerParsesRequestUserInputAsyncAndPreservesQuestionDuringBackgroundTools() {
+        let running = CodexRolloutReducer.snapshot(for: [
+            rolloutLine(
+                timestamp: "2026-12-04T07:01:00.000Z",
+                type: "event_msg",
+                payload: ["type": "user_message", "message": "Open pages"]
+            ),
+        ])
+
+        var waiting = running
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:01:02.000Z",
+                type: "response_item",
+                payload: [
+                    "type": "function_call",
+                    "name": "request_user_input_async",
+                    "call_id": "call_async_1",
+                    "arguments": #"{"questions":[{"title":"Need the portal URL","header":"Portal","options":[{"label":"Use default","description":"Continue"}]}]}"#,
+                ]
+            ),
+            to: &waiting
+        )
+        // Immediate async acknowledgment + background tool call must keep waitingForAnswer intact.
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:01:02.500Z",
+                type: "response_item",
+                payload: [
+                    "type": "function_call_output",
+                    "call_id": "call_async_1",
+                    "output": #"{"accepted":true}"#,
+                ]
+            ),
+            to: &waiting
+        )
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:01:05.000Z",
+                type: "response_item",
+                payload: [
+                    "type": "function_call",
+                    "name": "js",
+                    "call_id": "call_js_2",
+                    "arguments": "{}",
+                ]
+            ),
+            to: &waiting
+        )
+
+        let questionEvents = CodexRolloutReducer.events(
+            from: running,
+            to: waiting,
+            sessionID: "codex-async-q",
+            transcriptPath: "/tmp/rollout.jsonl"
+        )
+        #expect(waiting.phase == .waitingForAnswer)
+        #expect(questionEvents.contains(where: {
+            if case let .questionAsked(asked) = $0 {
+                return asked.prompt.title == "Need the portal URL"
+                    && asked.prompt.options == ["Use default"]
+            }
+            return false
+        }))
+
+        var finished = waiting
+        CodexRolloutReducer.apply(
+            line: rolloutLine(
+                timestamp: "2026-12-04T07:02:00.000Z",
+                type: "event_msg",
+                payload: ["type": "task_complete", "last_agent_message": "Finished other pages."]
+            ),
+            to: &finished
+        )
+        let completionEvents = CodexRolloutReducer.events(
+            from: waiting,
+            to: finished,
+            sessionID: "codex-async-q",
+            transcriptPath: "/tmp/rollout.jsonl"
+        )
+        #expect(finished.phase == .completed)
+        #expect(completionEvents.contains(where: {
+            if case .actionableStateResolved = $0 { return true }
+            return false
+        }))
+        #expect(completionEvents.contains(where: {
+            $0.trackedSessionCompletion?.summary == "Finished other pages."
+        }))
+    }
+
+    @Test
     func codexArchivedSessionIndexParsesRolloutFilenames() {
         let sessionID = CodexArchivedSessionIndex.sessionID(
             fromArchivedRolloutFilename: "rollout-2026-06-23T14-37-26-019ef332-b281-7292-874f-4cf8787fb4b8.jsonl"
