@@ -602,6 +602,9 @@ final class AppModel {
     @ObservationIgnored
     private let isNotificationSessionAlreadyFrontmost: @Sendable (AgentSession) async -> Bool
 
+    @ObservationIgnored
+    private let notificationSoundPlayer: @Sendable (NotificationSoundEvent, Bool) -> Void
+
 
     @ObservationIgnored
     var harnessRuntimeMonitor: HarnessRuntimeMonitor? {
@@ -616,6 +619,9 @@ final class AppModel {
 
     @ObservationIgnored
     private var notificationPresentationTask: Task<Void, Never>?
+
+    @ObservationIgnored
+    private var queuedSoundProbeTask: Task<Void, Never>?
 
     @ObservationIgnored
     private var notificationQueue = IslandNotificationQueue()
@@ -681,10 +687,14 @@ final class AppModel {
         },
         isNotificationSessionAlreadyFrontmost: @escaping @Sendable (AgentSession) async -> Bool = { session in
             await ForegroundTerminalSessionProbe().matches(session: session)
+        },
+        notificationSoundPlayer: @escaping @Sendable (NotificationSoundEvent, Bool) -> Void = { event, isMuted in
+            NotificationSoundService.playNotification(for: event, isMuted: isMuted)
         }
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
+        self.notificationSoundPlayer = notificationSoundPlayer
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
@@ -1379,9 +1389,14 @@ final class AppModel {
     func handlePointerExitedIslandSurface() { overlay.handlePointerExitedIslandSurface() }
     private func presentNotificationSurface(
         _ surface: IslandSurface,
-        soundEvent: NotificationSoundEvent? = nil
+        soundEvent: NotificationSoundEvent? = nil,
+        playSound: Bool = true
     ) {
-        overlay.presentNotificationSurface(surface, soundEvent: soundEvent)
+        overlay.presentNotificationSurface(surface, soundEvent: soundEvent, playSound: playSound)
+    }
+
+    func playNotificationSound(_ event: NotificationSoundEvent) {
+        notificationSoundPlayer(event, isSoundMuted)
     }
     private func reconcileIslandSurfaceAfterStateChange() { overlay.reconcileIslandSurfaceAfterStateChange() }
     private func dismissNotificationSurfaceIfPresent(for sessionID: String) { overlay.dismissNotificationSurfaceIfPresent(for: sessionID) }
@@ -1728,6 +1743,7 @@ final class AppModel {
     /// Waits for an in-flight frontmost check so tests can observe the result.
     func finishPendingNotificationWork() async {
         await notificationPresentationTask?.value
+        await queuedSoundProbeTask?.value
     }
 
     private func enqueueNotificationIfNeeded(
@@ -1842,6 +1858,10 @@ final class AppModel {
             return item.surface.matchesCurrentState(of: session)
         }
 
+        // Play audio right away for items whose visual card must wait behind
+        // an open decision or manual list, so concurrent turns are never silent.
+        triggerAudioForBlockedQueuedItems()
+
         guard let item = notificationQueue.next(where: canPresentNotification) else {
             return
         }
@@ -1856,10 +1876,43 @@ final class AppModel {
             return
         }
 
+        presentDequeuedNotification(item)
+    }
+
+    private func triggerAudioForBlockedQueuedItems() {
+        var nextCompletionNeedingProbe: IslandNotificationQueue.Item?
+
+        for item in notificationQueue.items where !canPresentNotification(item) {
+            if isResolvingInitialLiveSessions && item.ingress != .bridge {
+                continue
+            }
+            guard !notificationQueue.hasPlayedSound(for: item) else {
+                continue
+            }
+            if !item.suppressWhenFrontmost || !suppressFrontmostNotifications {
+                notificationQueue.markSoundPlayed(for: item)
+                playNotificationSound(item.kind.soundEvent)
+            } else if nextCompletionNeedingProbe == nil {
+                nextCompletionNeedingProbe = item
+            }
+        }
+
+        if let probeItem = nextCompletionNeedingProbe {
+            scheduleQueuedSoundProbe(probeItem)
+        }
+    }
+
+    private func presentDequeuedNotification(_ item: IslandNotificationQueue.Item) {
         notificationPresentationTask?.cancel()
         notificationPresentationTask = nil
+        let shouldPlaySound = !notificationQueue.hasPlayedSound(for: item)
+        notificationQueue.markSoundPlayed(for: item)
         notificationQueue.markPresented(item)
-        presentNotificationSurface(item.surface, soundEvent: item.kind.soundEvent)
+        presentNotificationSurface(
+            item.surface,
+            soundEvent: item.kind.soundEvent,
+            playSound: shouldPlaySound
+        )
     }
 
     private func playStartSoundIfNeeded(
@@ -1879,7 +1932,7 @@ final class AppModel {
             return
         }
         lastStartSoundPlayedAt = now
-        NotificationSoundService.playNotification(for: .start, isMuted: isSoundMuted)
+        playNotificationSound(.start)
     }
 
     private func isAlreadyShowing(_ item: IslandNotificationQueue.Item) -> Bool {
@@ -1935,37 +1988,53 @@ final class AppModel {
     private func scheduleFrontmostSuppressedPresentation(_ item: IslandNotificationQueue.Item) {
         notificationPresentationTask?.cancel()
         notificationPresentationTask = Task { @MainActor [weak self] in
-            guard let self else {
-                return
-            }
-
-            let session = self.state.session(id: item.sessionID)
-            let shouldSuppress = if let session {
-                await self.isNotificationSessionAlreadyFrontmost(session)
-            } else {
-                false
-            }
-            guard !Task.isCancelled else {
-                return
-            }
-            // A newer prompt for this session may have replaced the item while
-            // the frontmost probe was running.
-            guard self.notificationQueue.items.contains(where: { $0.identity == item.identity }) else {
-                self.drainNotificationQueue()
-                return
-            }
-
-            if shouldSuppress || !self.canPresentNotification(item) {
-                if shouldSuppress {
-                    self.notificationQueue.suppress(item)
-                }
-                self.drainNotificationQueue()
-                return
-            }
-
-            self.notificationQueue.markPresented(item)
-            self.presentNotificationSurface(item.surface, soundEvent: item.kind.soundEvent)
+            await self?.runFrontmostProbe(for: item, presentWhenUnblocked: true)
         }
+    }
+
+    private func scheduleQueuedSoundProbe(_ item: IslandNotificationQueue.Item) {
+        queuedSoundProbeTask?.cancel()
+        queuedSoundProbeTask = Task { @MainActor [weak self] in
+            await self?.runFrontmostProbe(for: item, presentWhenUnblocked: false)
+        }
+    }
+
+    private func runFrontmostProbe(
+        for item: IslandNotificationQueue.Item,
+        presentWhenUnblocked: Bool
+    ) async {
+        let session = state.session(id: item.sessionID)
+        let shouldSuppress = if let session {
+            await isNotificationSessionAlreadyFrontmost(session)
+        } else {
+            false
+        }
+        guard !Task.isCancelled else {
+            return
+        }
+        // A newer prompt for this session may have replaced the item while
+        // the frontmost probe was running.
+        guard notificationQueue.items.contains(where: { $0.identity == item.identity }) else {
+            drainNotificationQueue()
+            return
+        }
+
+        if shouldSuppress {
+            notificationQueue.suppress(item)
+            drainNotificationQueue()
+            return
+        }
+
+        if presentWhenUnblocked && canPresentNotification(item) {
+            presentDequeuedNotification(item)
+            return
+        }
+
+        if !notificationQueue.hasPlayedSound(for: item) {
+            notificationQueue.markSoundPlayed(for: item)
+            playNotificationSound(item.kind.soundEvent)
+        }
+        drainNotificationQueue()
     }
 
     private func synchronizeSelection() {

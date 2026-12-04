@@ -3,6 +3,19 @@ import Testing
 @testable import OpenIslandApp
 import OpenIslandCore
 
+private final class SoundEventsBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storage: [NotificationSoundEvent] = []
+
+    var events: [NotificationSoundEvent] {
+        lock.withLock { storage }
+    }
+
+    func append(_ event: NotificationSoundEvent) {
+        lock.withLock { storage.append(event) }
+    }
+}
+
 @MainActor
 @Suite(.serialized)
 struct NotificationQueueTests {
@@ -207,5 +220,75 @@ struct NotificationQueueTests {
 
         #expect(model.islandSurface.sessionID == "needs-approval")
         #expect(model.notchOpenReason == .notification)
+    }
+
+    @Test
+    func queuedDecisionPlaysWaitingSoundImmediatelyAndDoesNotReplayWhenPresented() {
+        let played = SoundEventsBox()
+        let model = AppModel(
+            isNotificationSessionAlreadyFrontmost: { _ in false },
+            notificationSoundPlayer: { event, isMuted in
+                if !isMuted { played.append(event) }
+            }
+        )
+        model.state = SessionState(sessions: [
+            runningSession(id: "first"),
+            runningSession(id: "second"),
+        ])
+
+        model.applyTrackedEvent(approvalEvent(sessionID: "first"))
+        model.applyTrackedEvent(approvalEvent(sessionID: "second"))
+
+        #expect(model.islandSurface.sessionID == "first")
+        #expect(played.events == [.waiting, .waiting])
+
+        model.notchClose()
+        #expect(model.islandSurface.sessionID == "second")
+        #expect(played.events == [.waiting, .waiting])
+    }
+
+    @Test
+    func completionWhileSessionListOpenPlaysSoundImmediatelyUnlessFrontmostSuppressed() async {
+        let nonFrontmost = SoundEventsBox()
+        let model = AppModel(
+            isNotificationSessionAlreadyFrontmost: { _ in false },
+            notificationSoundPlayer: { event, isMuted in
+                if !isMuted { nonFrontmost.append(event) }
+            }
+        )
+        model.suppressFrontmostNotifications = true
+        model.state = SessionState(sessions: [runningSession()])
+        model.notchOpen(reason: .click)
+
+        model.applyTrackedEvent(completionEvent(at: Date(timeIntervalSince1970: 1_200)))
+        await model.finishPendingNotificationWork()
+
+        #expect(model.notchOpenReason == .click)
+        #expect(nonFrontmost.events == [.completed])
+
+        model.notchClose()
+        await model.finishPendingNotificationWork()
+        #expect(model.notchOpenReason == .notification)
+        #expect(nonFrontmost.events == [.completed])
+
+        let frontmost = SoundEventsBox()
+        let quietModel = AppModel(
+            isNotificationSessionAlreadyFrontmost: { _ in true },
+            notificationSoundPlayer: { event, isMuted in
+                if !isMuted { frontmost.append(event) }
+            }
+        )
+        quietModel.suppressFrontmostNotifications = true
+        quietModel.state = SessionState(sessions: [runningSession()])
+        quietModel.notchOpen(reason: .click)
+
+        quietModel.applyTrackedEvent(completionEvent(at: Date(timeIntervalSince1970: 1_300)))
+        await quietModel.finishPendingNotificationWork()
+
+        #expect(frontmost.events.isEmpty)
+        quietModel.notchClose()
+        await quietModel.finishPendingNotificationWork()
+        #expect(quietModel.notchStatus == .closed)
+        #expect(frontmost.events.isEmpty)
     }
 }

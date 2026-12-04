@@ -35,6 +35,7 @@ struct IslandNotificationQueue: Equatable {
 
     private(set) var items: [Item] = []
     private(set) var presentedCompletionIdentities: Set<String> = []
+    private(set) var playedSoundIdentities: Set<String> = []
 
     mutating func enqueue(_ item: Item) {
         items.removeAll { existing in
@@ -60,6 +61,14 @@ struct IslandNotificationQueue: Equatable {
 
     func hasPresentedCompletion(_ identity: String) -> Bool {
         presentedCompletionIdentities.contains(identity)
+    }
+
+    func hasPlayedSound(for item: Item) -> Bool {
+        playedSoundIdentities.contains(item.identity)
+    }
+
+    mutating func markSoundPlayed(for item: Item) {
+        playedSoundIdentities.insert(item.identity)
     }
 
     mutating func markPresented(_ item: Item) {

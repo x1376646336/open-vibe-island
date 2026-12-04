@@ -389,7 +389,8 @@ final class OverlayUICoordinator {
 
     func presentNotificationSurface(
         _ surface: IslandSurface,
-        soundEvent: NotificationSoundEvent? = nil
+        soundEvent: NotificationSoundEvent? = nil,
+        playSound: Bool = true
     ) {
         guard surface.isNotificationCard else {
             return
@@ -400,8 +401,14 @@ final class OverlayUICoordinator {
         }
 
         appModel?.measuredNotificationContentHeight = 0
-        let resolvedEvent = soundEvent ?? inferredSoundEvent(for: surface)
-        NotificationSoundService.playNotification(for: resolvedEvent, isMuted: isSoundMuted)
+        if playSound {
+            let resolvedEvent = soundEvent ?? inferredSoundEvent(for: surface)
+            if let appModel {
+                appModel.playNotificationSound(resolvedEvent)
+            } else {
+                NotificationSoundService.playNotification(for: resolvedEvent, isMuted: isSoundMuted)
+            }
+        }
         notchOpen(reason: .notification, surface: surface)
     }
 

@@ -50,7 +50,7 @@ This is meant for per-process launches. Do not set it globally unless you want O
 
 ### Default managed installation
 
-The managed Codex hook installer (`CodexHookInstaller`) installs `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, and `Stop` by default. This keeps the lifecycle hooks low-noise while still allowing OpenIsland to broker Codex's first-class approval requests. Per-command `PreToolUse` / `PostToolUse` hooks remain opt-in because they can add terminal log noise.
+The managed Codex hook installer (`CodexHookInstaller`) installs `SessionStart`, `UserPromptSubmit`, `PermissionRequest`, and `Stop` by default. `CodexHookInstallationManager` checks `CodexHookInstaller.managedHooksPresent` directly so unrelated third-party hooks (or differing JSON formatting) never masquerade as a managed Open Island install. This keeps the lifecycle hooks low-noise while still allowing OpenIsland to broker Codex's first-class approval requests. Per-command `PreToolUse` / `PostToolUse` hooks remain opt-in because they can add terminal log noise.
 
 The installer chooses the Codex hook feature flag that the local Codex CLI advertises. Newer Codex builds use `[features].hooks = true`; older builds use the legacy `[features].codex_hooks = true`. Status checks recognize both keys, and managed installs migrate between them when the local Codex version changes.
 
@@ -76,9 +76,7 @@ display name. Its bundled CLI can be at
 `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` or the older
 `Contents/Resources/codex` path. App-server thread lists accept current `data`
 and legacy `threads` response keys; loaded-thread ID pages are resolved with
-`thread/read` without loading turn history. A separately launched app-server
-need not share the desktop's loaded threads, so rollout discovery remains
-necessary.
+`thread/read` without loading turn history. A separately launched app-server need not share the desktop's loaded threads, so rollout discovery remains necessary. `CodexRolloutReducer` also parses `request_user_input_async` function calls (keeping `.waitingForAnswer` live across background tool work until a user reply or turn end) and emits structured `.permissionRequested`, `.questionAsked`, and `.actionableStateResolved` transitions when approvals or questions are detected from rollouts.
 
 Titles and prompt previews filter desktop page/browser context, unwrap user
 answers to clarification questions, and retain the request after attachment
@@ -398,9 +396,9 @@ All of the following are registered in `~/.grok/hooks/open-island.json` by the m
 | `SessionEnd` | — | Marks the hook-managed session ended (`isSessionEnd`) |
 | `UserPromptSubmit` | — | Marks the session running and updates summary |
 | `Stop` | — | Completion when `reason == "end_turn"`; if `reason` is omitted, treat as turn completion; non-`end_turn` reasons are observe-only |
-| `StopFailure` | — | Activity update, phase `.completed` (session not ended) |
+| `StopFailure` | — | Turn completion (`sessionCompleted`) with error summary so failures notify the user without ending the session |
 | `StopCancelled` | — | Turn completion flagged `isInterrupt` — fires *instead of* `Stop` on a user interrupt (Ctrl+C / Esc), a declined or cancelled permission prompt, `--max-turns`, or a no-progress bail-out; summary is `lastAssistantMessage` when present, else derived from `reason` |
-| `Notification` | `*` | Activity update; `notificationType == "idle_prompt"` settles a still-running session as completed (Grok's backstop for turns that reported no Stop-family event) and leaves an already-completed session untouched |
+| `Notification` | `*` | Routes `idle_prompt` to `sessionCompleted` (backstop for turns without Stop-family events), `permission_prompt` / `approval_prompt` to `.permissionRequested`, `elicitation_prompt` / `input_required` / `question_prompt` to `.questionAsked`, and other notifications to activity updates |
 | `PreToolUse` | `*` | Activity update, **fire-and-forget** (no deny directive; fail-open) |
 | `PostToolUse` | `*` | Activity update |
 | `PostToolUseFailure` | `*` | Activity update, phase `.completed` |
@@ -557,7 +555,7 @@ Google Antigravity (Antigravity 2.0 Desktop, Antigravity IDE, and `agy` CLI) loa
 ### Lifecycle / liveness notes
 
 - Antigravity hooks run synchronously, so managed entries use a 10 s hook timeout and an 8 s bridge client timeout (fail-open).
-- Antigravity does not emit a `SessionEnd` hook. Terminal `agy` CLI sessions stay alive via process discovery (`agy`). TTY-less Antigravity Desktop sessions stay listed while `com.google.antigravity` is running. Recent chats are also read from `~/.gemini/antigravity/conversation_summaries.db`, so an already-open conversation appears even when hooks have not fired yet. While Antigravity is open, that index is polled about once a second on a latency-critical timer, and a conversation database that is still being written counts as running even if the summary row is still `IDLE`. The closed island repaints that phase change without waiting for a pointer event.
+- Antigravity does not emit a `SessionEnd` hook, nor does it currently emit native approval/question confirmation hooks. Terminal `agy` CLI sessions stay alive via process discovery (`agy`). TTY-less Antigravity Desktop sessions stay listed while `com.google.antigravity` is running. Recent chats are also read from `~/.gemini/antigravity/conversation_summaries.db` and `brain/<id>/.system_generated/logs/transcript.jsonl`, so an already-open conversation appears even when hooks have not fired yet and completed turns settle even if the summary database or SQLite checkpoint lags behind `Stop`. When a tracked running session settles via background discovery before `Stop` arrives, Open Island emits `.sessionCompleted` so the completion banner and sound still fire once. The closed island repaints phase changes without waiting for a pointer event.
 
 ### Install / uninstall
 
