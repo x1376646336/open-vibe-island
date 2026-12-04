@@ -244,6 +244,93 @@ struct AntigravityProcessLivenessTests {
     }
 
     @Test
+    func discoveryCompletionEmitsSessionCompletedForNotificationAndAttachesReplyMetadata() {
+        let coordinator = SessionDiscoveryCoordinator()
+        let turnStart = Date.now.addingTimeInterval(-30)
+        let completionTime = Date.now
+
+        let jumpTarget = JumpTarget(
+            terminalApp: "Antigravity",
+            workspaceName: "repo",
+            paneTitle: "Antigravity conv-notify",
+            workingDirectory: "/tmp/repo"
+        )
+        var state = SessionState()
+        state.apply(
+            .sessionStarted(
+                SessionStarted(
+                    sessionID: "conv-notify",
+                    title: "Antigravity · repo",
+                    tool: .antigravity,
+                    origin: .live,
+                    initialPhase: .running,
+                    summary: "Working",
+                    timestamp: turnStart,
+                    jumpTarget: jumpTarget
+                )
+            )
+        )
+        state.apply(
+            .antigravitySessionMetadataUpdated(
+                AntigravitySessionMetadataUpdated(
+                    sessionID: "conv-notify",
+                    antigravityMetadata: AntigravitySessionMetadata(
+                        lastUserPrompt: "Why did it stay thinking?",
+                        lastTurnStartedAt: turnStart
+                    ),
+                    timestamp: turnStart
+                )
+            )
+        )
+
+        var emittedEvents: [AgentEvent] = []
+        coordinator.stateAccessor = { state }
+        coordinator.stateUpdater = { state = $0 }
+        coordinator.onAgentEvent = { event in
+            emittedEvents.append(event)
+            state.apply(event)
+        }
+
+        var completedFromTranscript = AgentSession(
+            id: "conv-notify",
+            title: "Antigravity · repo",
+            tool: .antigravity,
+            origin: .live,
+            phase: .completed,
+            summary: "Fixed the lagging discovery bug.",
+            updatedAt: completionTime,
+            jumpTarget: jumpTarget
+        )
+        completedFromTranscript.isHookManaged = true
+        completedFromTranscript.isProcessAlive = true
+        completedFromTranscript.antigravityMetadata = AntigravitySessionMetadata(
+            transcriptPath: "/tmp/transcript.jsonl",
+            lastAssistantMessage: "Fixed the lagging discovery bug.",
+            lastAssistantMessageBody: "Fixed the lagging discovery bug.\n\nAll checks passed.",
+            lastTurnStartedAt: turnStart
+        )
+
+        coordinator.applyAntigravityDiscovery([completedFromTranscript], isAntigravityAppRunning: true)
+
+        #expect(emittedEvents.contains(where: {
+            if case let .sessionCompleted(completed) = $0 {
+                return completed.sessionID == "conv-notify"
+                    && completed.summary == "Fixed the lagging discovery bug."
+            }
+            return false
+        }))
+        let settled = state.session(id: "conv-notify")
+        #expect(settled?.phase == .completed)
+        #expect(settled?.antigravityMetadata?.lastUserPrompt == "Why did it stay thinking?")
+        #expect(settled?.antigravityMetadata?.lastAssistantMessageBody == "Fixed the lagging discovery bug.\n\nAll checks passed.")
+
+        // Re-polling the same completed discovery row must not re-emit completion.
+        emittedEvents.removeAll()
+        coordinator.applyAntigravityDiscovery([completedFromTranscript], isAntigravityAppRunning: true)
+        #expect(emittedEvents.isEmpty)
+    }
+
+    @Test
     func agyCLISessionFollowsProcessPresenceNotDesktopApp() {
         let coordinator = ProcessMonitoringCoordinator()
         var state = SessionState()

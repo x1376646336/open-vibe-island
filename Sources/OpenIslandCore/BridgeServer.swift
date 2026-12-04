@@ -1489,6 +1489,7 @@ public final class BridgeServer: @unchecked Sendable {
         case .userPromptSubmit:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             emit(
                 .activityUpdated(
                     SessionActivityUpdated(
@@ -1504,6 +1505,7 @@ public final class BridgeServer: @unchecked Sendable {
         case .preToolUse:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             emit(
                 .activityUpdated(
                     SessionActivityUpdated(
@@ -1524,6 +1526,7 @@ public final class BridgeServer: @unchecked Sendable {
         case .postToolUse, .subagentStart, .subagentStop, .preCompact, .postCompact, .permissionDenied:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             let currentPhase = localState.session(id: payload.sessionID)?.phase ?? .running
             emit(
                 .activityUpdated(
@@ -1546,6 +1549,7 @@ public final class BridgeServer: @unchecked Sendable {
                 // of the Stop-family events: settle a still-running session.
                 // Once already completed, leave the Stop summary untouched.
                 if currentPhase != .completed {
+                    clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
                     emit(
                         .sessionCompleted(
                             SessionCompleted(
@@ -1556,6 +1560,35 @@ public final class BridgeServer: @unchecked Sendable {
                         )
                     )
                 }
+            } else if payload.isPermissionPromptNotification {
+                emit(
+                    .permissionRequested(
+                        PermissionRequested(
+                            sessionID: payload.sessionID,
+                            request: PermissionRequest(
+                                title: payload.toolName.map { "Approve \($0)" } ?? "Approval Required",
+                                summary: payload.implicitSummary,
+                                affectedPath: payload.cwd,
+                                toolName: payload.toolName,
+                                requiresTerminalApproval: true
+                            ),
+                            timestamp: .now
+                        )
+                    )
+                )
+            } else if payload.isQuestionPromptNotification {
+                emit(
+                    .questionAsked(
+                        QuestionAsked(
+                            sessionID: payload.sessionID,
+                            prompt: QuestionPrompt(
+                                title: payload.implicitSummary,
+                                options: []
+                            ),
+                            timestamp: .now
+                        )
+                    )
+                )
             } else {
                 emit(
                     .activityUpdated(
@@ -1570,9 +1603,10 @@ public final class BridgeServer: @unchecked Sendable {
             }
             send(.response(.acknowledged), to: clientID)
 
-        case .postToolUseFailure, .stopFailure:
+        case .postToolUseFailure:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             emit(
                 .activityUpdated(
                     SessionActivityUpdated(
@@ -1585,11 +1619,27 @@ public final class BridgeServer: @unchecked Sendable {
             )
             send(.response(.acknowledged), to: clientID)
 
+        case .stopFailure:
+            ensureGrokSessionExists(for: payload)
+            synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
+            emit(
+                .sessionCompleted(
+                    SessionCompleted(
+                        sessionID: payload.sessionID,
+                        summary: payload.implicitSummary,
+                        timestamp: .now
+                    )
+                )
+            )
+            send(.response(.acknowledged), to: clientID)
+
         case .stop:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
             // Ignore observe-only session-end Stop fires (reason != end_turn).
             if payload.isGenuineTurnStop {
+                clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
                 emit(
                     .sessionCompleted(
                         SessionCompleted(
@@ -1611,6 +1661,7 @@ public final class BridgeServer: @unchecked Sendable {
             // (`cancelledBy == "runtime"`, e.g. max turns) is worth surfacing.
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             emit(
                 .sessionCompleted(
                     SessionCompleted(
@@ -1626,6 +1677,7 @@ public final class BridgeServer: @unchecked Sendable {
         case .sessionEnd:
             ensureGrokSessionExists(for: payload)
             synchronizeGrokJumpTarget(for: payload)
+            clearStaleGrokInteractionIfNeeded(for: payload.sessionID, summary: payload.implicitSummary)
             emit(
                 .sessionCompleted(
                     SessionCompleted(
@@ -1648,6 +1700,23 @@ public final class BridgeServer: @unchecked Sendable {
     /// Only `SessionStart` (which always emits `sessionStarted`) may re-open
     /// an ended session. This prevents late hooks or process-liveness churn
     /// from resurrecting terminated sessions.
+    private func clearStaleGrokInteractionIfNeeded(for sessionID: String, summary: String) {
+        guard let session = localState.session(id: sessionID),
+              session.phase.requiresAttention else {
+            return
+        }
+
+        emit(
+            .actionableStateResolved(
+                ActionableStateResolved(
+                    sessionID: sessionID,
+                    summary: summary,
+                    timestamp: .now
+                )
+            )
+        )
+    }
+
     private func ensureGrokSessionExists(for payload: GrokHookPayload) {
         if localState.session(id: payload.sessionID) != nil {
             return

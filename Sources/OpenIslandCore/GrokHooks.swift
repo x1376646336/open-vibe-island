@@ -313,6 +313,24 @@ public extension GrokHookPayload {
             && notificationType?.lowercased() == "idle_prompt"
     }
 
+    /// True for `Notification` events asking the user to approve a permission prompt.
+    var isPermissionPromptNotification: Bool {
+        guard hookEventName == .notification,
+              let type = notificationType?.lowercased() else {
+            return false
+        }
+        return type == "permission_prompt" || type == "approval_prompt"
+    }
+
+    /// True for `Notification` events asking the user a question or requesting input.
+    var isQuestionPromptNotification: Bool {
+        guard hookEventName == .notification,
+              let type = notificationType?.lowercased() else {
+            return false
+        }
+        return type == "elicitation_prompt" || type == "input_required" || type == "question_prompt"
+    }
+
     /// Fallback summary for `StopCancelled` when Grok did not attach a partial
     /// assistant message. Keyed on the upstream `reason` values
     /// (`user_interrupt`, `permission_rejected`, `permission_cancelled`,

@@ -553,7 +553,7 @@ struct GrokHooksTests {
     }
 
     @Test
-    func nonIdleNotificationKeepsSessionRunning() async throws {
+    func permissionPromptNotificationEntersWaitingForApprovalAndResolvesOnToolCompletion() async throws {
         let socketURL = BridgeSocketLocation.uniqueTestURL()
         let server = BridgeServer(socketURL: socketURL)
         try server.start()
@@ -584,16 +584,82 @@ struct GrokHooksTests {
                     cwd: "/tmp/worktree",
                     hookEventName: .notification,
                     sessionID: "grok-permission-prompt",
+                    toolName: "run_terminal_command",
                     message: "Grok needs permission to run npm test",
                     notificationType: "permission_prompt"
                 )
             )
         )
 
-        let session = try #require(server.sessionStateSnapshotForTests().session(id: "grok-permission-prompt"))
-        #expect(session.phase == .running)
-        #expect(session.summary == "Grok needs permission to run npm test")
-        #expect(session.isSessionEnded == false)
+        let waiting = try #require(server.sessionStateSnapshotForTests().session(id: "grok-permission-prompt"))
+        #expect(waiting.phase == .waitingForApproval)
+        #expect(waiting.summary == "Grok needs permission to run npm test")
+        #expect(waiting.permissionRequest?.requiresTerminalApproval == true)
+        #expect(waiting.isSessionEnded == false)
+
+        _ = try BridgeCommandClient(socketURL: socketURL).send(
+            .processGrokHook(
+                GrokHookPayload(
+                    cwd: "/tmp/worktree",
+                    hookEventName: .postToolUse,
+                    sessionID: "grok-permission-prompt",
+                    toolName: "run_terminal_command"
+                )
+            )
+        )
+
+        let resumed = try #require(server.sessionStateSnapshotForTests().session(id: "grok-permission-prompt"))
+        #expect(resumed.phase == .running)
+        #expect(resumed.permissionRequest == nil)
+    }
+
+    @Test
+    func questionPromptAndInformationalNotificationBehavior() async throws {
+        let socketURL = BridgeSocketLocation.uniqueTestURL()
+        let server = BridgeServer(socketURL: socketURL)
+        try server.start()
+        defer { server.stop() }
+
+        _ = try BridgeCommandClient(socketURL: socketURL).send(
+            .processGrokHook(
+                GrokHookPayload(
+                    cwd: "/tmp/worktree",
+                    hookEventName: .sessionStart,
+                    sessionID: "grok-notif-types"
+                )
+            )
+        )
+        _ = try BridgeCommandClient(socketURL: socketURL).send(
+            .processGrokHook(
+                GrokHookPayload(
+                    cwd: "/tmp/worktree",
+                    hookEventName: .notification,
+                    sessionID: "grok-notif-types",
+                    message: "Progress note",
+                    notificationType: "status_update"
+                )
+            )
+        )
+
+        let infoSession = try #require(server.sessionStateSnapshotForTests().session(id: "grok-notif-types"))
+        #expect(infoSession.phase == .running)
+        #expect(infoSession.summary == "Progress note")
+
+        _ = try BridgeCommandClient(socketURL: socketURL).send(
+            .processGrokHook(
+                GrokHookPayload(
+                    cwd: "/tmp/worktree",
+                    hookEventName: .notification,
+                    sessionID: "grok-notif-types",
+                    message: "Which database URL should Grok use?",
+                    notificationType: "elicitation_prompt"
+                )
+            )
+        )
+
+        let questionSession = try #require(server.sessionStateSnapshotForTests().session(id: "grok-notif-types"))
+        #expect(questionSession.phase == .waitingForAnswer)
+        #expect(questionSession.questionPrompt?.title == "Which database URL should Grok use?")
     }
 
     @Test
@@ -696,6 +762,11 @@ struct GrokHooksTests {
         try server.start()
         defer { server.stop() }
 
+        let observer = LocalBridgeClient(socketURL: socketURL)
+        let stream = try observer.connect()
+        defer { observer.disconnect() }
+        try await observer.send(.registerClient(role: .observer))
+
         _ = try BridgeCommandClient(socketURL: socketURL).send(
             .processGrokHook(
                 GrokHookPayload(
@@ -716,8 +787,20 @@ struct GrokHooksTests {
             )
         )
 
+        var sawSessionCompleted = false
+        var iterator = stream.makeAsyncIterator()
+        for _ in 0 ..< 4 {
+            guard let event = try await iterator.next() else { break }
+            if case let .sessionCompleted(completed) = event,
+               completed.sessionID == "grok-stop-fail" {
+                sawSessionCompleted = true
+                break
+            }
+        }
+
         let session = try #require(server.sessionStateSnapshotForTests().session(id: "grok-stop-fail"))
         #expect(session.phase == .completed)
+        #expect(sawSessionCompleted)
     }
 
     @Test

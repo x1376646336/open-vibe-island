@@ -761,6 +761,41 @@ final class SessionDiscoveryCoordinator {
             return
         }
 
+        let existingByID = Dictionary(uniqueKeysWithValues: state.sessions.map { ($0.id, $0) })
+        // Emit `.sessionCompleted` before merging when a live tracked Antigravity session
+        // settles via transcript discovery so notifications still fire if `Stop` did not arrive first.
+        for discovered in discoveredSessions where discovered.phase == .completed {
+            guard let existing = existingByID[discovered.id],
+                  existing.phase != .completed else {
+                continue
+            }
+            if let mergedMeta = mergeAntigravityMetadata(
+                existing.antigravityMetadata,
+                discovered.antigravityMetadata,
+                resultingPhase: .completed,
+                allowDiscoveredReply: true
+            ), mergedMeta != existing.antigravityMetadata {
+                onAgentEvent?(
+                    .antigravitySessionMetadataUpdated(
+                        AntigravitySessionMetadataUpdated(
+                            sessionID: discovered.id,
+                            antigravityMetadata: mergedMeta,
+                            timestamp: discovered.updatedAt
+                        )
+                    )
+                )
+            }
+            onAgentEvent?(
+                .sessionCompleted(
+                    SessionCompleted(
+                        sessionID: discovered.id,
+                        summary: discovered.summary,
+                        timestamp: discovered.updatedAt
+                    )
+                )
+            )
+        }
+
         let merged = mergeDiscoveredSessions(discoveredSessions)
         guard !sessionsHaveSameContent(merged, state.sessions) else {
             return
