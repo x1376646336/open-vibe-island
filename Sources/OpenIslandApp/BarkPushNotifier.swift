@@ -374,10 +374,11 @@ final class BarkPushNotifier {
 
         case let .actionableStateResolved(resolved) where resolved.wasInterrupted:
             guard events.interruptions else { return nil }
+            let trimmedSummary = resolved.summary.trimmingCharacters(in: .whitespacesAndNewlines)
             return (
                 identity: "interrupted|\(resolved.sessionID)|\(Int(resolved.timestamp.timeIntervalSince1970))",
                 title: "\(sessionLabel) · Interrupted",
-                body: resolved.summary ?? "Waiting for approval was interrupted.",
+                body: trimmedSummary.isEmpty ? "Waiting for approval was interrupted." : trimmedSummary,
                 level: "timeSensitive"
             )
 

@@ -685,8 +685,8 @@ final class AppModel {
         }
         if oldValue.closedWidthOffset != newValue.closedWidthOffset ||
             oldValue.closedHeightOffset != newValue.closedHeightOffset {
-            overlayUI.refreshOverlayPlacement()
-            overlayUI.revealClosedIslandModelChange()
+            overlay.refreshOverlayPlacement()
+            overlay.revealClosedIslandModelChange()
             return
         }
         refreshOverlayPlacementIfVisible()
