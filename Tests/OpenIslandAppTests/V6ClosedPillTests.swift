@@ -46,6 +46,7 @@ struct V6ClosedPillTests {
     }
 
     @Test
+    @MainActor
     func compactRightSlotContentFitsInsideMacBookWingBody() {
         let color = Color(hex: AgentTool.claudeCode.brandColorHex)!
         let eightAgents = (0..<8).map { _ in AgentGridCell.session(color: color, state: .running) }

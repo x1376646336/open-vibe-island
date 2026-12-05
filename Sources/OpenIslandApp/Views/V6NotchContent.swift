@@ -50,11 +50,11 @@ struct V6RightSlotView: View {
     /// padded beyond the raw text measurement so the pill always reserves
     /// enough room for the `.fixedSize()` content to render on one line,
     /// without HStack compression forcing a wrap.
-    static func intrinsicWidth(of content: IslandRightSlotContent) -> CGFloat {
+    nonisolated static func intrinsicWidth(of content: IslandRightSlotContent) -> CGFloat {
         intrinsicWidth(of: content, compact: false)
     }
 
-    static func intrinsicWidth(of content: IslandRightSlotContent, compact: Bool) -> CGFloat {
+    nonisolated static func intrinsicWidth(of content: IslandRightSlotContent, compact: Bool) -> CGFloat {
         switch content {
         case .count(let n):
             let digits = Double(max(1, String(n).count))
@@ -83,7 +83,7 @@ struct V6RightSlotView: View {
     // For n >= 10 the AppModel caps the list at 7 sessions + 1 overflow cell,
     // which lays out as [4,4] — so balancedRows(8) is what actually renders
     // for all high-count cases in production.
-    static func balancedRows(_ n: Int) -> [Int] {
+    nonisolated static func balancedRows(_ n: Int) -> [Int] {
         switch n {
         case ..<1: return []
         case 1: return [1]
@@ -101,14 +101,14 @@ struct V6RightSlotView: View {
 
     /// Cell size shrinks when the matrix has 3 rows so total height still
     /// fits inside the pill's internal vertical budget (~20pt).
-    static func cellGeometry(rowCount: Int) -> (cell: CGFloat, gap: CGFloat, radius: CGFloat) {
+    nonisolated static func cellGeometry(rowCount: Int) -> (cell: CGFloat, gap: CGFloat, radius: CGFloat) {
         if rowCount >= 3 { return (cell: 6, gap: 1.5, radius: 1.0) }
         return (cell: 8, gap: 2, radius: 1.5)
     }
 
     /// Compact cell geometry sized to fit inside the narrow MacBook notch wing
     /// without extending below the menu bar or colliding with adjacent icons.
-    static func compactCellGeometry(rowCount: Int, maxRow: Int) -> (cell: CGFloat, gap: CGFloat, radius: CGFloat) {
+    nonisolated static func compactCellGeometry(rowCount: Int, maxRow: Int) -> (cell: CGFloat, gap: CGFloat, radius: CGFloat) {
         if rowCount >= 3 || maxRow >= 4 {
             return (cell: 4.5, gap: 1.2, radius: 1.0)
         }
@@ -118,7 +118,7 @@ struct V6RightSlotView: View {
         return (cell: 6.5, gap: 2.0, radius: 1.2)
     }
 
-    static func splitIntoRows(_ cells: [AgentGridCell], rowSizes: [Int]) -> [[AgentGridCell]] {
+    nonisolated static func splitIntoRows(_ cells: [AgentGridCell], rowSizes: [Int]) -> [[AgentGridCell]] {
         var out: [[AgentGridCell]] = []
         var idx = 0
         for size in rowSizes {
@@ -237,10 +237,10 @@ struct V6CenterLabelView: View {
 /// Pure view — takes all parameters explicitly so it can be reused for the
 /// live settings preview and the real island.
 struct V6ClosedPill: View {
-    static let macbookWingWidth: CGFloat = 30
-    static let macbookTopCornerRadius: CGFloat = 5
-    static let macbookBottomCornerRadius: CGFloat = 10
-    static let macbookWingBodyWidth: CGFloat = macbookWingWidth - macbookTopCornerRadius
+    nonisolated static let macbookWingWidth: CGFloat = 30
+    nonisolated static let macbookTopCornerRadius: CGFloat = 5
+    nonisolated static let macbookBottomCornerRadius: CGFloat = 10
+    nonisolated static let macbookWingBodyWidth: CGFloat = macbookWingWidth - macbookTopCornerRadius
     private static let macbookMinimumWidth: CGFloat = 70
 
     var mode: UnifiedBars.Mode

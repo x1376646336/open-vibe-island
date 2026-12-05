@@ -603,7 +603,7 @@ final class AppModel {
     private let isNotificationSessionAlreadyFrontmost: @Sendable (AgentSession) async -> Bool
 
     @ObservationIgnored
-    private let notificationSoundPlayer: @Sendable (NotificationSoundEvent, Bool) -> Void
+    private let notificationSoundPlayer: @MainActor @Sendable (NotificationSoundEvent, Bool) -> Void
 
 
     @ObservationIgnored
@@ -688,7 +688,7 @@ final class AppModel {
         isNotificationSessionAlreadyFrontmost: @escaping @Sendable (AgentSession) async -> Bool = { session in
             await ForegroundTerminalSessionProbe().matches(session: session)
         },
-        notificationSoundPlayer: @escaping @Sendable (NotificationSoundEvent, Bool) -> Void = { event, isMuted in
+        notificationSoundPlayer: @escaping @MainActor @Sendable (NotificationSoundEvent, Bool) -> Void = { event, isMuted in
             NotificationSoundService.playNotification(for: event, isMuted: isMuted)
         }
     ) {

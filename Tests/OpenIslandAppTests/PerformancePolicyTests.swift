@@ -94,6 +94,7 @@ struct PerformancePolicyTests {
         ) == 1.0 / 15.0)
     }
 
+    @MainActor
     @Test
     func pixelOxIndicatorUsesCoreAnimationAndRendersExpectedFrameCounts() {
         for mode in PixelOxIndicator.Mode.allCases {

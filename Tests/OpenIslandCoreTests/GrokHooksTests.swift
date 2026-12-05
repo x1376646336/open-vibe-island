@@ -633,6 +633,16 @@ struct GrokHooksTests {
             .processGrokHook(
                 GrokHookPayload(
                     cwd: "/tmp/worktree",
+                    hookEventName: .userPromptSubmit,
+                    sessionID: "grok-notif-types",
+                    prompt: "check db status"
+                )
+            )
+        )
+        _ = try BridgeCommandClient(socketURL: socketURL).send(
+            .processGrokHook(
+                GrokHookPayload(
+                    cwd: "/tmp/worktree",
                     hookEventName: .notification,
                     sessionID: "grok-notif-types",
                     message: "Progress note",

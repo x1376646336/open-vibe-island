@@ -46,8 +46,8 @@ struct PixelOxIndicator: View {
         }
     }
 
-    static let spriteWidth = PixelOxSprites.width
-    static let spriteHeight = PixelOxSprites.height
+    nonisolated static let spriteWidth = PixelOxSprites.width
+    nonisolated static let spriteHeight = PixelOxSprites.height
 
     var mode: Mode
     var size: CGSize = CGSize(width: 22, height: 16)
@@ -67,7 +67,7 @@ struct PixelOxIndicator: View {
             .frame(width: size.width, height: size.height)
     }
 
-    static func frames(for mode: Mode) -> [CGImage] {
+    nonisolated static func frames(for mode: Mode) -> [CGImage] {
         PixelOxSprites.frames(for: mode)
     }
 
