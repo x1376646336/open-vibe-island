@@ -642,7 +642,7 @@ struct IslandPanelView: View {
         _ session: AgentSession,
         referenceDate: Date,
         isActionable: Bool,
-        presentation: IslandSessionRow.Presentation = .list
+        presentation: IslandSessionRowPresentation = .list
     ) -> some View {
         let isFocusedRow = model.selectedSessionID == session.id
             || (isNotificationMode && session.id == actionableSessionID)

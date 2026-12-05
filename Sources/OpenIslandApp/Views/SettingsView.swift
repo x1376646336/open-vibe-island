@@ -381,18 +381,18 @@ struct SoundSettingsPane: View {
                 if model.quietScenes.quietHoursSchedule.isEnabled {
                     DatePicker(
                         lang.t("settings.sound.quietHours.start"),
-                        selection: quietHourBinding(
-                            minutes: { model.quietScenes.quietHoursSchedule.startMinutes },
-                            setMinutes: { model.quietScenes.quietHoursSchedule.startMinutes = $0 }
+                        selection: Binding(
+                            get: { Self.dateFromMinutes(model.quietScenes.quietHoursSchedule.startMinutes) },
+                            set: { model.quietScenes.quietHoursSchedule.startMinutes = Self.minutesFromDate($0) }
                         ),
                         displayedComponents: .hourAndMinute
                     )
 
                     DatePicker(
                         lang.t("settings.sound.quietHours.end"),
-                        selection: quietHourBinding(
-                            minutes: { model.quietScenes.quietHoursSchedule.endMinutes },
-                            setMinutes: { model.quietScenes.quietHoursSchedule.endMinutes = $0 }
+                        selection: Binding(
+                            get: { Self.dateFromMinutes(model.quietScenes.quietHoursSchedule.endMinutes) },
+                            set: { model.quietScenes.quietHoursSchedule.endMinutes = Self.minutesFromDate($0) }
                         ),
                         displayedComponents: .hourAndMinute
                     )
@@ -496,26 +496,19 @@ struct SoundSettingsPane: View {
         .controlSize(.small)
     }
 
-    private func quietHourBinding(
-        minutes: @escaping () -> Int,
-        setMinutes: @escaping (Int) -> Void
-    ) -> Binding<Date> {
-        Binding(
-            get: {
-                let value = minutes()
-                return Calendar.current.date(
-                    bySettingHour: value / 60,
-                    minute: value % 60,
-                    second: 0,
-                    of: .now
-                ) ?? .now
-            },
-            set: { newDate in
-                let components = Calendar.current.dateComponents([.hour, .minute], from: newDate)
-                let total = (components.hour ?? 0) * 60 + (components.minute ?? 0)
-                setMinutes(SoundQuietHoursSchedule.normalizedMinutes(total))
-            }
-        )
+    private static func dateFromMinutes(_ value: Int) -> Date {
+        Calendar.current.date(
+            bySettingHour: value / 60,
+            minute: value % 60,
+            second: 0,
+            of: .now
+        ) ?? .now
+    }
+
+    private static func minutesFromDate(_ date: Date) -> Int {
+        let components = Calendar.current.dateComponents([.hour, .minute], from: date)
+        let total = (components.hour ?? 0) * 60 + (components.minute ?? 0)
+        return SoundQuietHoursSchedule.normalizedMinutes(total)
     }
 }
 
@@ -2241,21 +2234,25 @@ private struct ShortcutRecorderControl: View {
         stopRecording()
         isRecording = true
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
-                if event.keyCode == 53 { // Esc cancels recording
+            let keyCode = event.keyCode
+            let modifierRawValue = event.modifierFlags.rawValue
+            let consumed = MainActor.assumeIsolated {
+                if keyCode == 53 { // Esc cancels recording
                     self.stopRecording()
-                    return nil
+                    return true
                 }
+                let flags = NSEvent.ModifierFlags(rawValue: modifierRawValue)
                 guard let captured = GlobalShortcutBinding.from(
-                    keyCode: event.keyCode,
-                    cocoaModifiers: event.modifierFlags
+                    keyCode: keyCode,
+                    cocoaModifiers: flags
                 ) else {
-                    return nil
+                    return false
                 }
                 self.binding = captured
                 self.stopRecording()
-                return nil
+                return true
             }
+            return consumed ? nil : event
         }
     }
 

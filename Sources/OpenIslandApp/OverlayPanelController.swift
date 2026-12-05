@@ -269,20 +269,21 @@ final class OverlayPanelController {
             self?.handleMouseMoved(location)
         } mouseDownHandler: { [weak self] location, isLocalEvent in
             self?.handleMouseDown(location, isLocalEvent: isLocalEvent)
-        } keyDownHandler: { [weak self] event in
+        } keyDownHandler: { [weak self] keyCode, charactersIgnoringModifiers, modifierRawValue, windowNumber in
             guard let self,
                   let model = self.model,
                   let panel = self.panel,
                   panel.isVisible,
                   model.notchStatus == .opened,
-                  event.window === panel else {
+                  windowNumber == panel.windowNumber else {
                 return false
             }
             let isEditing = panel.firstResponder is NSTextView
+            let flags = NSEvent.ModifierFlags(rawValue: modifierRawValue)
             let input = IslandKeyboardInput(
-                keyCode: event.keyCode,
-                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                modifiers: ShortcutModifiers(cocoaFlags: event.modifierFlags),
+                keyCode: keyCode,
+                charactersIgnoringModifiers: charactersIgnoringModifiers,
+                modifiers: ShortcutModifiers(cocoaFlags: flags),
                 isEditingTextInput: isEditing
             )
             return model.handlePanelKeyInput(input)
@@ -959,7 +960,7 @@ final class NotchEventMonitors {
     private var lastMoveTime: TimeInterval = 0
     private var trailingMoveWorkItem: DispatchWorkItem?
     private var mouseMoveHandler: (@MainActor @Sendable (NSPoint) -> Void)?
-    private var keyDownHandler: (@MainActor (NSEvent) -> Bool)?
+    private var keyDownHandler: (@MainActor (UInt16, String?, UInt, Int) -> Bool)?
     private var optionKeyHandler: (@MainActor @Sendable (Bool) -> Void)?
 
     var isActive: Bool { globalMoveMonitor != nil }
@@ -970,7 +971,7 @@ final class NotchEventMonitors {
     func start(
         mouseMoveHandler: @MainActor @escaping @Sendable (NSPoint) -> Void,
         mouseDownHandler: @MainActor @escaping @Sendable (NSPoint, _ isLocalEvent: Bool) -> Void,
-        keyDownHandler: (@MainActor (NSEvent) -> Bool)? = nil,
+        keyDownHandler: (@MainActor (UInt16, String?, UInt, Int) -> Bool)? = nil,
         optionKeyHandler: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.mouseMoveHandler = mouseMoveHandler
@@ -1005,8 +1006,12 @@ final class NotchEventMonitors {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
+            let keyCode = event.keyCode
+            let chars = event.charactersIgnoringModifiers
+            let modifierRaw = event.modifierFlags.rawValue
+            let windowNumber = event.windowNumber
             let handled = MainActor.assumeIsolated {
-                self.keyDownHandler?(event) ?? false
+                self.keyDownHandler?(keyCode, chars, modifierRaw, windowNumber) ?? false
             }
             return handled ? nil : event
         }

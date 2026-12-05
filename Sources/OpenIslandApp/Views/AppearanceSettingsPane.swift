@@ -402,6 +402,7 @@ struct AppearanceSettingsPane: View {
         let widthOffset = editingPreferences.closedWidthOffset
         let heightOffset = editingPreferences.closedHeightOffset
         let hasOffsets = widthOffset != 0 || heightOffset != 0
+        let profile = editingProfile
 
         sectionHeader(
             title: lang.t("settings.appearance.geometry.title"),
@@ -413,11 +414,15 @@ struct AppearanceSettingsPane: View {
                 title: lang.t("settings.appearance.geometry.widthOffset"),
                 value: widthOffset,
                 range: IslandAppearancePreferences.closedWidthOffsetRange,
-                step: 2
-            ) { next in
-                let snapped = IslandAppearancePreferences.clampedWidthOffset(next)
-                model.updateAppearancePreferences(for: editingProfile) { $0.closedWidthOffset = snapped }
-            }
+                step: 2,
+                binding: Binding(
+                    get: { model.appearancePreferences(for: profile).closedWidthOffset },
+                    set: { next in
+                        let snapped = IslandAppearancePreferences.clampedWidthOffset(next)
+                        model.updateAppearancePreferences(for: profile) { $0.closedWidthOffset = snapped }
+                    }
+                )
+            )
 
             Divider().overlay(Color.white.opacity(0.06))
 
@@ -425,11 +430,15 @@ struct AppearanceSettingsPane: View {
                 title: lang.t("settings.appearance.geometry.heightOffset"),
                 value: heightOffset,
                 range: IslandAppearancePreferences.closedHeightOffsetRange,
-                step: 1
-            ) { next in
-                let snapped = IslandAppearancePreferences.clampedHeightOffset(next)
-                model.updateAppearancePreferences(for: editingProfile) { $0.closedHeightOffset = snapped }
-            }
+                step: 1,
+                binding: Binding(
+                    get: { model.appearancePreferences(for: profile).closedHeightOffset },
+                    set: { next in
+                        let snapped = IslandAppearancePreferences.clampedHeightOffset(next)
+                        model.updateAppearancePreferences(for: profile) { $0.closedHeightOffset = snapped }
+                    }
+                )
+            )
 
             HStack {
                 Text(lang.t("settings.appearance.geometry.hint"))
@@ -437,7 +446,7 @@ struct AppearanceSettingsPane: View {
                     .foregroundStyle(Color.white.opacity(0.42))
                 Spacer()
                 Button(lang.t("settings.appearance.geometry.reset")) {
-                    model.updateAppearancePreferences(for: editingProfile) {
+                    model.updateAppearancePreferences(for: profile) {
                         $0.closedWidthOffset = 0
                         $0.closedHeightOffset = 0
                     }
@@ -463,7 +472,7 @@ struct AppearanceSettingsPane: View {
         value: Double,
         range: ClosedRange<Double>,
         step: Double,
-        onChange: @escaping (Double) -> Void
+        binding: Binding<Double>
     ) -> some View {
         let intVal = Int(value.rounded())
         let formatted = intVal > 0 ? "+\(intVal) pt" : "\(intVal) pt"
@@ -482,7 +491,7 @@ struct AppearanceSettingsPane: View {
                     .background(Capsule().fill(Color.white.opacity(0.06)))
             }
             Slider(
-                value: Binding(get: { value }, set: onChange),
+                value: binding,
                 in: range,
                 step: step
             )
