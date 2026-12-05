@@ -66,7 +66,13 @@ public final class BridgeServer: @unchecked Sendable {
         let payload: CursorHookPayload
     }
 
+    private struct PendingAntigravityToolReminder {
+        let token: UUID
+        let timer: DispatchSourceTimer
+    }
+
     private let socketURL: URL
+    private let antigravityApprovalReminderDelays: AntigravityApprovalReminderDelays
     private let queue = DispatchQueue(label: "app.openisland.bridge.server")
     private let queueKey = DispatchSpecificKey<Void>()
 
@@ -77,6 +83,7 @@ public final class BridgeServer: @unchecked Sendable {
     private var pendingClaudeInteractions: [String: PendingClaudeInteraction] = [:]
     private var pendingOpenCodeInteractions: [String: PendingOpenCodeInteraction] = [:]
     private var pendingCursorInteractions: [String: PendingCursorInteraction] = [:]
+    private var pendingAntigravityToolReminders: [String: PendingAntigravityToolReminder] = [:]
     /// Caches Agent tool description from preToolUse for use by the next subagentStart.
     private var pendingAgentDescriptions: [String: String] = [:]
     /// Maps toolUseID → temporary task ID for TaskCreate, so postToolUse can update with real ID.
@@ -93,9 +100,11 @@ public final class BridgeServer: @unchecked Sendable {
     private var observeOnlyHostApps: Set<String> = []
 
     public init(
-        socketURL: URL = BridgeSocketLocation.defaultURL
+        socketURL: URL = BridgeSocketLocation.defaultURL,
+        antigravityApprovalReminderDelays: AntigravityApprovalReminderDelays = .default
     ) {
         self.socketURL = socketURL
+        self.antigravityApprovalReminderDelays = antigravityApprovalReminderDelays
         queue.setSpecific(key: queueKey, value: ())
     }
 
@@ -235,6 +244,10 @@ public final class BridgeServer: @unchecked Sendable {
         pendingTaskCreations.removeAll()
         pendingOpenCodeInteractions.removeAll()
         pendingCursorInteractions.removeAll()
+        for pending in pendingAntigravityToolReminders.values {
+            pending.timer.cancel()
+        }
+        pendingAntigravityToolReminders.removeAll()
 
         let activeConnections = Array(clients.values)
         activeConnections.forEach { $0.readSource.cancel() }
@@ -2198,6 +2211,7 @@ public final class BridgeServer: @unchecked Sendable {
     private func handleAntigravityHook(_ payload: AntigravityHookPayload, from clientID: UUID) {
         switch payload.hookEventName {
         case .sessionStart:
+            cancelAntigravityToolReminder(for: payload.sessionID)
             let metadata = payload.defaultAntigravityMetadata()
             emit(
                 .sessionStarted(
@@ -2217,9 +2231,14 @@ public final class BridgeServer: @unchecked Sendable {
             send(.response(.acknowledged), to: clientID)
 
         case .preInvocation:
+            cancelAntigravityToolReminder(for: payload.sessionID)
             ensureAntigravitySessionExists(for: payload)
             synchronizeAntigravityJumpTarget(for: payload)
             synchronizeAntigravityMetadata(for: payload)
+            clearStaleAntigravityInteractionIfNeeded(
+                for: payload.sessionID,
+                summary: payload.implicitSummary()
+            )
             emit(
                 .activityUpdated(
                     SessionActivityUpdated(
@@ -2232,10 +2251,39 @@ public final class BridgeServer: @unchecked Sendable {
             )
             send(.response(.acknowledged), to: clientID)
 
-        case .preToolUse, .postToolUse, .postInvocation:
+        case .preToolUse:
+            cancelAntigravityToolReminder(for: payload.sessionID)
             ensureAntigravitySessionExists(for: payload)
             synchronizeAntigravityJumpTarget(for: payload)
             synchronizeAntigravityMetadata(for: payload)
+            clearStaleAntigravityInteractionIfNeeded(
+                for: payload.sessionID,
+                summary: payload.implicitSummary()
+            )
+            emit(
+                .activityUpdated(
+                    SessionActivityUpdated(
+                        sessionID: payload.sessionID,
+                        summary: payload.implicitSummary(),
+                        phase: .running,
+                        timestamp: .now
+                    )
+                )
+            )
+            if let reminder = payload.preToolUseReminderSpec(delays: antigravityApprovalReminderDelays) {
+                scheduleAntigravityToolReminder(for: payload.sessionID, reminder: reminder)
+            }
+            send(.response(.acknowledged), to: clientID)
+
+        case .postToolUse, .postInvocation:
+            cancelAntigravityToolReminder(for: payload.sessionID)
+            ensureAntigravitySessionExists(for: payload)
+            synchronizeAntigravityJumpTarget(for: payload)
+            synchronizeAntigravityMetadata(for: payload)
+            clearStaleAntigravityInteractionIfNeeded(
+                for: payload.sessionID,
+                summary: payload.implicitSummary()
+            )
             emit(
                 .activityUpdated(
                     SessionActivityUpdated(
@@ -2249,17 +2297,24 @@ public final class BridgeServer: @unchecked Sendable {
             send(.response(.acknowledged), to: clientID)
 
         case .stop:
+            cancelAntigravityToolReminder(for: payload.sessionID)
             ensureAntigravitySessionExists(for: payload)
             synchronizeAntigravityJumpTarget(for: payload)
             let assistantReply: String? = payload.isUserCanceled
                 ? nil
                 : payload.transcriptPath.flatMap { AntigravityTranscriptReader.latestAssistantReply(at: $0) }
             synchronizeAntigravityMetadata(for: payload, assistantReply: assistantReply)
+            let summary = payload.implicitSummary(assistantMessage: assistantReply)
+            clearStaleAntigravityInteractionIfNeeded(
+                for: payload.sessionID,
+                summary: summary,
+                wasInterrupted: payload.isUserCanceled
+            )
             emit(
                 .sessionCompleted(
                     SessionCompleted(
                         sessionID: payload.sessionID,
-                        summary: payload.implicitSummary(assistantMessage: assistantReply),
+                        summary: summary,
                         timestamp: .now,
                         isInterrupt: payload.isUserCanceled ? true : nil
                     )
@@ -2267,6 +2322,88 @@ public final class BridgeServer: @unchecked Sendable {
             )
             send(.response(.acknowledged), to: clientID)
         }
+    }
+
+    private func cancelAntigravityToolReminder(for sessionID: String) {
+        if let pending = pendingAntigravityToolReminders.removeValue(forKey: sessionID) {
+            pending.timer.cancel()
+        }
+    }
+
+    private func scheduleAntigravityToolReminder(
+        for sessionID: String,
+        reminder: AntigravityApprovalReminderSpec
+    ) {
+        cancelAntigravityToolReminder(for: sessionID)
+
+        if reminder.delaySeconds <= 0 {
+            emitAntigravityToolReminderIfStillRunning(for: sessionID, request: reminder.request)
+            return
+        }
+
+        let token = UUID()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + reminder.delaySeconds)
+        timer.setEventHandler { [weak self] in
+            guard let self else {
+                return
+            }
+            guard let active = self.pendingAntigravityToolReminders[sessionID],
+                  active.token == token else {
+                return
+            }
+            self.pendingAntigravityToolReminders.removeValue(forKey: sessionID)
+            active.timer.cancel()
+            self.emitAntigravityToolReminderIfStillRunning(for: sessionID, request: reminder.request)
+        }
+        pendingAntigravityToolReminders[sessionID] = PendingAntigravityToolReminder(
+            token: token,
+            timer: timer
+        )
+        timer.resume()
+    }
+
+    private func emitAntigravityToolReminderIfStillRunning(
+        for sessionID: String,
+        request: PermissionRequest
+    ) {
+        guard let session = localState.session(id: sessionID),
+              !session.isSessionEnded,
+              session.phase == .running else {
+            return
+        }
+
+        emit(
+            .permissionRequested(
+                PermissionRequested(
+                    sessionID: sessionID,
+                    request: request,
+                    timestamp: .now
+                )
+            )
+        )
+    }
+
+    private func clearStaleAntigravityInteractionIfNeeded(
+        for sessionID: String,
+        summary: String,
+        wasInterrupted: Bool = false
+    ) {
+        guard let session = localState.session(id: sessionID),
+              session.phase.requiresAttention else {
+            return
+        }
+
+        emit(
+            .actionableStateResolved(
+                ActionableStateResolved(
+                    sessionID: sessionID,
+                    summary: summary,
+                    timestamp: .now,
+                    wasInterrupted: wasInterrupted
+                )
+            )
+        )
     }
 
     private func ensureAntigravitySessionExists(for payload: AntigravityHookPayload) {

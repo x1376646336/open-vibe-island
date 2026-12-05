@@ -425,4 +425,192 @@ struct AntigravityHooksTests {
         #expect(completed.completionAssistantMessageText == "Fixed login bug and verified tests.")
         #expect(completed.jumpTarget?.terminalApp == "Antigravity")
     }
+
+    @Test
+    func preToolUseReminderSpecClassifiesQuestionBypassAndGatedTools() {
+        let askPayload = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-spec-1",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "q1",
+                name: "ask_question",
+                args: .object(["questions": .array([])])
+            )
+        )
+        let askSpec = askPayload.preToolUseReminderSpec()
+        #expect(askSpec?.delaySeconds == 0)
+        #expect(askSpec?.request.requiresTerminalApproval == true)
+        #expect(askSpec?.request.toolName == "ask_question")
+
+        let bypassPayload = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-spec-2",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "c1",
+                name: "run_command",
+                args: .object([
+                    "CommandLine": .string("lsof -p 123"),
+                    "BypassSandbox": .boolean(true),
+                ])
+            )
+        )
+        let bypassSpec = bypassPayload.preToolUseReminderSpec()
+        #expect(bypassSpec?.delaySeconds == AntigravityApprovalReminderDelays.default.bypassSandboxCommand)
+        #expect(bypassSpec?.request.requiresTerminalApproval == true)
+
+        let normalCommandPayload = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-spec-3",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "c2",
+                name: "run_command",
+                args: .object(["CommandLine": .string("swift test")])
+            )
+        )
+        let normalSpec = normalCommandPayload.preToolUseReminderSpec()
+        #expect(normalSpec?.delaySeconds == AntigravityApprovalReminderDelays.default.generalGatedTool)
+
+        let subagentPayload = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-spec-4",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(id: "s1", name: "invoke_subagent")
+        )
+        #expect(subagentPayload.preToolUseReminderSpec() == nil)
+    }
+
+    @Test
+    func bridgeServerSurfacesAndClearsAntigravityApprovalAndQuestionReminders() async throws {
+        let socketURL = BridgeSocketLocation.uniqueTestURL()
+        let delays = AntigravityApprovalReminderDelays(
+            immediateQuestion: 0,
+            bypassSandboxCommand: 0.05,
+            generalGatedTool: 0.12
+        )
+        let server = BridgeServer(
+            socketURL: socketURL,
+            antigravityApprovalReminderDelays: delays
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let client = BridgeCommandClient(socketURL: socketURL)
+
+        let start = AntigravityHookPayload(
+            hookEventName: .sessionStart,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(start)) == .acknowledged)
+
+        // 1. ask_question surfaces immediately without blocking the hook.
+        let askPre = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(id: "q1", name: "ask_question"),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(askPre)) == .acknowledged)
+
+        let waitingQuestion = try #require(server.sessionStateSnapshotForTests().session(id: "ag-reminder"))
+        #expect(waitingQuestion.phase == .waitingForApproval)
+        #expect(waitingQuestion.permissionRequest?.requiresTerminalApproval == true)
+        #expect(waitingQuestion.permissionRequest?.toolName == "ask_question")
+
+        // 2. Fast postToolUse clears the reminder back to running.
+        let askPost = AntigravityHookPayload(
+            hookEventName: .postToolUse,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(id: "q1", name: "ask_question"),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(askPost)) == .acknowledged)
+
+        let afterQuestion = try #require(server.sessionStateSnapshotForTests().session(id: "ag-reminder"))
+        #expect(afterQuestion.phase == .running)
+        #expect(afterQuestion.permissionRequest == nil)
+
+        // 3. Fast run_command finishing before delay does not emit a false reminder.
+        let fastCmdPre = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "c-fast",
+                name: "run_command",
+                args: .object([
+                    "CommandLine": .string("git status"),
+                    "BypassSandbox": .boolean(true),
+                ])
+            ),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(fastCmdPre)) == .acknowledged)
+        let fastCmdPost = AntigravityHookPayload(
+            hookEventName: .postToolUse,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(id: "c-fast", name: "run_command"),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(fastCmdPost)) == .acknowledged)
+        try await Task.sleep(for: .milliseconds(90))
+
+        let stayedRunning = try #require(server.sessionStateSnapshotForTests().session(id: "ag-reminder"))
+        #expect(stayedRunning.phase == .running)
+        #expect(stayedRunning.permissionRequest == nil)
+
+        // 4. Stalled BypassSandbox run_command emits a non-blocking host confirmation reminder,
+        //    and a subsequent Stop resolves it cleanly into .completed.
+        let blockedCmdPre = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "c-blocked",
+                name: "run_command",
+                args: .object([
+                    "CommandLine": .string("lsof -p 5015"),
+                    "BypassSandbox": .boolean(true),
+                ])
+            ),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(blockedCmdPre)) == .acknowledged)
+
+        var remindedSession: AgentSession?
+        for _ in 0..<20 {
+            if let snapshot = server.sessionStateSnapshotForTests().session(id: "ag-reminder"),
+               snapshot.phase == .waitingForApproval {
+                remindedSession = snapshot
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        let waitingApproval = try #require(remindedSession)
+        #expect(waitingApproval.phase == .waitingForApproval)
+        #expect(waitingApproval.permissionRequest?.requiresTerminalApproval == true)
+        #expect(waitingApproval.permissionRequest?.toolName == "run_command")
+
+        let stop = AntigravityHookPayload(
+            hookEventName: .stop,
+            conversationId: "ag-reminder",
+            cwd: "/tmp/repo",
+            terminationReason: "USER_CANCELED",
+            fullyIdle: true,
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(stop)) == .acknowledged)
+
+        let completed = try #require(server.sessionStateSnapshotForTests().session(id: "ag-reminder"))
+        #expect(completed.phase == .completed)
+        #expect(completed.permissionRequest == nil)
+    }
 }

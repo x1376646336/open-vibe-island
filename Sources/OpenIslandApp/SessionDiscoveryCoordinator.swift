@@ -319,7 +319,11 @@ final class SessionDiscoveryCoordinator {
         if discoveredIsNewer {
             merged.title = discovered.title
             merged.updatedAt = discovered.updatedAt
-            let preservesDesktopRequest = (discovered.isCodexAppSession || discovered.isGrokAppSession) && (
+            let preservesDesktopRequest = (
+                discovered.isCodexAppSession
+                    || discovered.isGrokAppSession
+                    || (discovered.tool == .antigravity && discovered.phase == .running)
+            ) && (
                 (existing.phase == .waitingForApproval && existing.permissionRequest != nil && discovered.permissionRequest == nil)
                     || (existing.phase == .waitingForAnswer && existing.questionPrompt != nil && discovered.questionPrompt == nil)
             )
@@ -719,6 +723,18 @@ final class SessionDiscoveryCoordinator {
             guard let existing = existingByID[discovered.id], existing.phase != .completed else {
                 continue
             }
+            if existing.phase.requiresAttention,
+               existing.permissionRequest?.requiresTerminalApproval == true {
+                onAgentEvent?(
+                    .actionableStateResolved(
+                        ActionableStateResolved(
+                            sessionID: discovered.id,
+                            summary: discovered.summary,
+                            timestamp: discovered.updatedAt
+                        )
+                    )
+                )
+            }
             onAgentEvent?(
                 .sessionCompleted(
                     SessionCompleted(
@@ -864,6 +880,18 @@ final class SessionDiscoveryCoordinator {
                         AntigravitySessionMetadataUpdated(
                             sessionID: discovered.id,
                             antigravityMetadata: mergedMeta,
+                            timestamp: discovered.updatedAt
+                        )
+                    )
+                )
+            }
+            if existing.phase.requiresAttention,
+               existing.permissionRequest?.requiresTerminalApproval == true {
+                onAgentEvent?(
+                    .actionableStateResolved(
+                        ActionableStateResolved(
+                            sessionID: discovered.id,
+                            summary: discovered.summary,
                             timestamp: discovered.updatedAt
                         )
                     )

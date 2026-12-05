@@ -43,8 +43,9 @@ public enum AntigravityHookInstallerError: Error, LocalizedError {
 /// handlers under `"open-island"` leaves user-authored hook entries intact.
 ///
 /// Managed v1 events are observation-only (`SessionStart`, `PreInvocation`,
-/// `PostToolUse`, `PostInvocation`, `Stop`), avoiding synchronous `PreToolUse`
-/// policy interference while preserving live activity and completion cards.
+/// `PreToolUse`, `PostToolUse`, `PostInvocation`, `Stop`), exiting cleanly
+/// without stdout decisions so Antigravity keeps full ownership of tool policy
+/// while Open Island can surface non-blocking approval/question reminders.
 public enum AntigravityHookInstaller {
     public static let managedHookKey = "open-island"
     public static let managedTimeout = 10
@@ -57,6 +58,7 @@ public enum AntigravityHookInstaller {
     ]
 
     public static let toolEventSpecs: [(name: String, matcher: String)] = [
+        ("PreToolUse", "*"),
         ("PostToolUse", "*"),
     ]
 

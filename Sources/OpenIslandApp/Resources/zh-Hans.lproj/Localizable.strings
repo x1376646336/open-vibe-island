@@ -376,6 +376,8 @@
 
 /* Island Panel - Approval */
 "approval.toolPermissionRequested" = "请求工具权限";
+"approval.hostConfirmationRequired" = "需要回到终端或 IDE 中确认";
+"approval.openHostApp" = "前往确认";
 "approval.deny" = "拒绝";
 "approval.allowOnce" = "允许一次";
 "approval.alwaysAllow" = "始终允许（%@）";

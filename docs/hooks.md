@@ -546,11 +546,10 @@ Google Antigravity (Antigravity 2.0 Desktop, Antigravity IDE, and `agy` CLI) loa
 |---|---|---|
 | `SessionStart` | — | Creates or restores the Antigravity session with workspace and jump metadata |
 | `PreInvocation` | — | Unwraps `<USER_REQUEST>` / strips `<ADDITIONAL_METADATA>` from `lastUserInput` and marks the session running |
-| `PostToolUse` | `*` | Updates live tool activity or failure summary without blocking execution |
-| `PostInvocation` | — | Marks tool-chain progress while the turn stays running |
-| `Stop` | — | Settles the turn; maps `terminationReason == "USER_CANCELED"` to `isInterrupt: true` and reads the latest completed `PLANNER_RESPONSE` from `transcriptPath` when available |
-
-`PreToolUse` is also decoded and handled as observation-only if configured manually, but is **not** registered in the managed install so Open Island never interferes with Antigravity's native tool-execution policy.
+| `PreToolUse` | `*` | Observation-only (exits `0` without stdout so Antigravity keeps ownership of permissions); starts a non-blocking host-confirmation reminder (`ask_question`, `BypassSandbox`, or stalled gated tools) that auto-clears on `PostToolUse` / `Stop` |
+| `PostToolUse` | `*` | Cancels any pending confirmation reminder and updates live tool activity or failure summary |
+| `PostInvocation` | — | Cancels any pending confirmation reminder and marks tool-chain progress while the turn stays running |
+| `Stop` | — | Cancels any pending confirmation reminder, settles the turn, maps `terminationReason == "USER_CANCELED"` to `isInterrupt: true`, and reads the latest completed `PLANNER_RESPONSE` from `transcriptPath` when available |
 
 ### Lifecycle / liveness notes
 

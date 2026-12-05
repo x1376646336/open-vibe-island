@@ -2050,8 +2050,10 @@ private struct IslandSessionRow: View {
     }
 
     private var standardApprovalBody: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(lang.t("approval.toolPermissionRequested"))
+        let requiresHostConfirmation = session.permissionRequest?.requiresTerminalApproval == true
+
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(lang.t(requiresHostConfirmation ? "approval.hostConfirmationRequired" : "approval.toolPermissionRequested"))
                 .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(V6Palette.paper.opacity(0.86))
 
@@ -2078,63 +2080,75 @@ private struct IslandSessionRow: View {
                     .fill(Color.white.opacity(0.045))
             )
 
-            HStack(spacing: 8) {
+            if requiresHostConfirmation {
                 Button {
-                    onApprove?(.deny)
+                    onJump()
                 } label: {
                     HStack(spacing: 5) {
-                        Text(session.permissionRequest?.secondaryActionTitle ?? lang.t("approval.deny"))
-                        if showKeycapHints { KeycapHintBadge("1") }
-                    }
-                }
-                .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
-
-                Button {
-                    onApprove?(.allowOnce)
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(session.permissionRequest?.primaryActionTitle ?? lang.t("approval.allowOnce"))
-                        if showKeycapHints { KeycapHintBadge("2") }
+                        Text(lang.t("approval.openHostApp"))
+                        if showKeycapHints { KeycapHintBadge("⏎") }
                     }
                 }
                 .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
-            }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        onApprove?(.deny)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(session.permissionRequest?.secondaryActionTitle ?? lang.t("approval.deny"))
+                            if showKeycapHints { KeycapHintBadge("1") }
+                        }
+                    }
+                    .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
 
-            if session.tool.supportsUpdatedPermissions {
-                let suggestions = session.permissionRequest?.suggestedUpdates ?? []
-                if !suggestions.isEmpty {
-                    ForEach(Array(suggestions.prefix(2).enumerated()), id: \.offset) { index, update in
+                    Button {
+                        onApprove?(.allowOnce)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(session.permissionRequest?.primaryActionTitle ?? lang.t("approval.allowOnce"))
+                            if showKeycapHints { KeycapHintBadge("2") }
+                        }
+                    }
+                    .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
+                }
+
+                if session.tool.supportsUpdatedPermissions {
+                    let suggestions = session.permissionRequest?.suggestedUpdates ?? []
+                    if !suggestions.isEmpty {
+                        ForEach(Array(suggestions.prefix(2).enumerated()), id: \.offset) { index, update in
+                            Button {
+                                onApprove?(.allowWithUpdates([update]))
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Text(update.displayLabel)
+                                    if showKeycapHints && index == 0 { KeycapHintBadge("3") }
+                                }
+                            }
+                            .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
+                        }
+                    } else if let toolName = session.permissionRequest?.toolName {
                         Button {
+                            let rule = ClaudePermissionRuleValue(toolName: toolName)
+                            let update = ClaudePermissionUpdate.addRules(
+                                destination: .session,
+                                rules: [rule],
+                                behavior: .allow
+                            )
                             onApprove?(.allowWithUpdates([update]))
                         } label: {
                             HStack(spacing: 5) {
-                                Text(update.displayLabel)
-                                if showKeycapHints && index == 0 { KeycapHintBadge("3") }
+                                Text(lang.t("approval.alwaysAllow", toolName))
+                                if showKeycapHints { KeycapHintBadge("3") }
                             }
                         }
                         .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
                     }
-                } else if let toolName = session.permissionRequest?.toolName {
-                    Button {
-                        let rule = ClaudePermissionRuleValue(toolName: toolName)
-                        let update = ClaudePermissionUpdate.addRules(
-                            destination: .session,
-                            rules: [rule],
-                            behavior: .allow
-                        )
-                        onApprove?(.allowWithUpdates([update]))
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(lang.t("approval.alwaysAllow", toolName))
-                            if showKeycapHints { KeycapHintBadge("3") }
-                        }
+                    Button(lang.t("approval.denyAndStop")) {
+                        onApprove?(.denyAndInterrupt)
                     }
-                    .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
+                    .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
                 }
-                Button(lang.t("approval.denyAndStop")) {
-                    onApprove?(.denyAndInterrupt)
-                }
-                .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
             }
         }
     }

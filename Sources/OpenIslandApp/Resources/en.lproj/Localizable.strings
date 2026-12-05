@@ -376,6 +376,8 @@
 
 /* Island Panel - Approval */
 "approval.toolPermissionRequested" = "Tool permission requested";
+"approval.hostConfirmationRequired" = "Needs confirmation in terminal or IDE";
+"approval.openHostApp" = "Open to Confirm";
 "approval.deny" = "No";
 "approval.allowOnce" = "Yes";
 "approval.alwaysAllow" = "Always Allow (%@)";

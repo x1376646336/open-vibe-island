@@ -479,6 +479,31 @@ public enum AntigravityTranscriptReader {
     }
 }
 
+/// Delays before surfacing non-blocking host-confirmation reminders for
+/// Antigravity `PreToolUse` calls when `PostToolUse` has not arrived yet.
+public struct AntigravityApprovalReminderDelays: Equatable, Sendable {
+    public var immediateQuestion: TimeInterval
+    public var bypassSandboxCommand: TimeInterval
+    public var generalGatedTool: TimeInterval
+
+    public init(
+        immediateQuestion: TimeInterval = 0,
+        bypassSandboxCommand: TimeInterval = 0.8,
+        generalGatedTool: TimeInterval = 3.5
+    ) {
+        self.immediateQuestion = max(0, immediateQuestion)
+        self.bypassSandboxCommand = max(0, bypassSandboxCommand)
+        self.generalGatedTool = max(0, generalGatedTool)
+    }
+
+    public static let `default` = AntigravityApprovalReminderDelays()
+}
+
+struct AntigravityApprovalReminderSpec: Equatable, Sendable {
+    var delaySeconds: TimeInterval
+    var request: PermissionRequest
+}
+
 // MARK: - Convenience & Runtime Context
 
 public extension AntigravityHookPayload {
@@ -586,6 +611,76 @@ public extension AntigravityHookPayload {
         }
 
         return clipped(stringValue(for: args))
+    }
+
+    func preToolUseReminderSpec(
+        delays: AntigravityApprovalReminderDelays = .default
+    ) -> AntigravityApprovalReminderSpec? {
+        guard hookEventName == .preToolUse,
+              let rawToolName = toolCall?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawToolName.isEmpty else {
+            return nil
+        }
+
+        let normalizedTool = rawToolName.lowercased()
+        let fallbackPath = effectiveWorkspacePath.isEmpty ? workspaceName : effectiveWorkspacePath
+        let affectedPath = toolInputPreview ?? fallbackPath
+
+        if normalizedTool == "ask_question" {
+            return AntigravityApprovalReminderSpec(
+                delaySeconds: delays.immediateQuestion,
+                request: PermissionRequest(
+                    title: "Answer question in Antigravity",
+                    summary: "Antigravity is waiting for your selection in \(workspaceName).",
+                    affectedPath: affectedPath,
+                    primaryActionTitle: "Open Antigravity",
+                    secondaryActionTitle: "Dismiss",
+                    toolName: rawToolName,
+                    requiresTerminalApproval: true
+                )
+            )
+        }
+
+        if normalizedTool == "run_command" {
+            let isBypassSandbox = boolArgValue(forKey: "BypassSandbox") == true
+            let delay = isBypassSandbox ? delays.bypassSandboxCommand : delays.generalGatedTool
+            let summary = toolInputPreview.map { "Antigravity needs confirmation to run: \($0)" }
+                ?? "Antigravity needs confirmation to run a command in \(workspaceName)."
+            return AntigravityApprovalReminderSpec(
+                delaySeconds: delay,
+                request: PermissionRequest(
+                    title: "Approve \(rawToolName)",
+                    summary: summary,
+                    affectedPath: affectedPath,
+                    primaryActionTitle: "Open Antigravity",
+                    secondaryActionTitle: "Dismiss",
+                    toolName: rawToolName,
+                    requiresTerminalApproval: true
+                )
+            )
+        }
+
+        let isPotentiallyGatedTool = Self.gatedAntigravityToolNames.contains(normalizedTool)
+            || normalizedTool.hasPrefix("mcp_")
+            || normalizedTool.hasPrefix("browser_")
+        guard isPotentiallyGatedTool else {
+            return nil
+        }
+
+        let summary = toolInputPreview.map { "Antigravity needs confirmation for \(rawToolName): \($0)" }
+            ?? "Antigravity needs confirmation for \(rawToolName) in \(workspaceName)."
+        return AntigravityApprovalReminderSpec(
+            delaySeconds: delays.generalGatedTool,
+            request: PermissionRequest(
+                title: "Confirm \(rawToolName)",
+                summary: summary,
+                affectedPath: affectedPath,
+                primaryActionTitle: "Open Antigravity",
+                secondaryActionTitle: "Dismiss",
+                toolName: rawToolName,
+                requiresTerminalApproval: true
+            )
+        )
     }
 
     func defaultAntigravityMetadata(assistantReply: String? = nil) -> AntigravitySessionMetadata {
@@ -811,6 +906,40 @@ public extension AntigravityHookPayload {
         }
         let range = NSRange(text.startIndex..., in: text)
         return regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
+    }
+
+    private static let gatedAntigravityToolNames: Set<String> = [
+        "write_file",
+        "write_to_file",
+        "edit_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "read_file",
+        "view_file",
+        "open_browser_url",
+        "browser_subagent",
+    ]
+
+    private func boolArgValue(forKey key: String) -> Bool? {
+        guard case let .object(obj) = toolCall?.args,
+              let value = obj[key] else {
+            return nil
+        }
+        switch value {
+        case let .boolean(flag):
+            return flag
+        case let .string(raw):
+            switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "true", "1", "yes":
+                return true
+            case "false", "0", "no":
+                return false
+            default:
+                return nil
+            }
+        default:
+            return nil
+        }
     }
 
     private func unwrappedArgString(_ value: CodexHookJSONValue?) -> String? {
