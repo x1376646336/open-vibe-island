@@ -613,7 +613,7 @@ public extension AntigravityHookPayload {
         return clipped(stringValue(for: args))
     }
 
-    func preToolUseReminderSpec(
+    internal func preToolUseReminderSpec(
         delays: AntigravityApprovalReminderDelays = .default
     ) -> AntigravityApprovalReminderSpec? {
         guard hookEventName == .preToolUse,
