@@ -2346,80 +2346,107 @@ struct RemoteConnectionSection: View {
     var model: AppModel
 
     @State private var copiedCommand: String?
+    @State private var isEditingProfile = false
+    @State private var draftProfileID: UUID?
+    @State private var draftAlias = ""
+    @State private var draftUser = ""
+    @State private var draftHost = ""
+    @State private var draftPort = "22"
+    @State private var draftIdentityFile = ""
+    @State private var draftScope: RemoteHookAgentScope = .claude
+    @State private var importFeedback: String?
+    @State private var isRunningPreflight = false
+    @State private var preflightReport: RemoteSSHPreflightReport?
+
+    private var lang: LanguageManager { model.lang }
 
     private var remoteSessionCount: Int {
         model.state.sessions.filter(\.isRemote).count
     }
 
-    private var socketName: String {
-        "open-island-\(getuid()).sock"
+    private var socketHealth: LocalBridgeSocketHealth {
+        RemoteSSHPreflightRunner.localSocketHealth()
+    }
+
+    private var selectedProfile: RemoteHostProfile? {
+        model.selectedRemoteHostProfile
     }
 
     private var setupCommand: String {
-        "./scripts/remote-setup.sh user@host"
+        RemoteSSHCommandBuilder.deployCommand(for: selectedProfile)
     }
 
     private var sshCommand: String {
-        "ssh -R /tmp/\(socketName):/tmp/\(socketName) user@host"
+        RemoteSSHCommandBuilder.tunnelCommand(for: selectedProfile)
     }
 
     private var sshConfigSnippet: String {
-        """
-        Host myserver
-            RemoteForward /tmp/\(socketName) /tmp/\(socketName)
-        """
+        RemoteSSHCommandBuilder.sshConfigBlock(for: selectedProfile)
     }
 
     var body: some View {
         Section {
             VStack(alignment: .leading, spacing: 12) {
-                // Status
+                // Status header: active remote sessions + local Unix socket readiness
                 HStack {
-                    Label("SSH Remote", systemImage: "network")
+                    Label(lang.t("setup.remote.title"), systemImage: "network")
                     Spacer()
+                    socketHealthBadge
                     if remoteSessionCount > 0 {
                         HStack(spacing: 4) {
                             Circle()
                                 .fill(.green)
                                 .frame(width: 7, height: 7)
-                            Text("\(remoteSessionCount) active")
+                            Text(lang.t("setup.remote.activeCount", "\(remoteSessionCount)"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("No remote sessions")
+                        Text(lang.t("setup.remote.noSessions"))
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                     }
                 }
 
-                Text("Monitor Claude Code running on remote servers via SSH.")
+                Text(lang.t("setup.remote.desc"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                // Saved SSH Host Profiles + ~/.ssh/config import
+                profilesBar
+
+                if isEditingProfile {
+                    profileEditorCard
+                }
 
                 // Step 1
                 remoteSetupStep(
                     number: "1",
-                    title: "Deploy hooks to remote server",
-                    description: "Run from the Open Island repo directory:",
+                    title: lang.t("setup.remote.step1.title"),
+                    description: lang.t("setup.remote.step1.desc"),
                     command: setupCommand
                 )
 
                 // Step 2
                 remoteSetupStep(
                     number: "2",
-                    title: "Connect with socket forwarding",
-                    description: "Add to ~/.ssh/config (recommended):",
+                    title: lang.t("setup.remote.step2.title"),
+                    description: lang.t("setup.remote.step2.desc"),
                     command: sshConfigSnippet,
                     multiline: true
                 )
 
                 // Step 2 alternative
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Or connect directly:")
+                    Text(lang.t("setup.remote.step2.direct"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
                     copyableCommand(sshCommand)
+                }
+
+                // Step 3: Non-blocking SSH preflight test for selected host
+                if let profile = selectedProfile {
+                    preflightSection(for: profile)
                 }
 
                 // Tip
@@ -2428,18 +2455,286 @@ struct RemoteConnectionSection: View {
                         .font(.system(size: 10))
                         .foregroundStyle(.blue.opacity(0.8))
                         .padding(.top, 1)
-                    Text("The remote sshd needs `StreamLocalBindUnlink yes` in /etc/ssh/sshd_config for reliable reconnects.")
+                    Text(lang.t("setup.remote.sshdTip"))
                         .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
                 }
             }
         } header: {
             HStack(spacing: 4) {
-                Text("Remote")
-                Text("Beta")
+                Text(lang.t("setup.remote.section"))
+                Text(lang.t("setup.remote.beta"))
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+
+    @ViewBuilder
+    private var socketHealthBadge: some View {
+        let listening = socketHealth.isListening
+        Text(listening ? lang.t("setup.remote.socketReady") : lang.t("setup.remote.socketMissing"))
+            .font(.caption2.weight(.medium))
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill((listening ? Color.green : Color.orange).opacity(0.14)))
+            .foregroundStyle(listening ? .green : .orange)
+            .help(socketHealth.legacyPath)
+    }
+
+    @ViewBuilder
+    private var profilesBar: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(lang.t("setup.remote.profiles.title"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(lang.t("setup.remote.profiles.importSSH")) {
+                    let count = model.importRemoteHostsFromSSHConfig()
+                    importFeedback = count > 0
+                        ? lang.t("setup.remote.profiles.importedCount", "\(count)")
+                        : lang.t("setup.remote.profiles.importedNone")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+
+                Button(lang.t("setup.remote.profiles.add")) {
+                    beginNewProfileDraft()
+                }
+                .controlSize(.mini)
+            }
+
+            if let importFeedback {
+                Text(importFeedback)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            if model.remoteHostProfiles.isEmpty {
+                Text(lang.t("setup.remote.profiles.empty"))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(model.remoteHostProfiles) { profile in
+                            let selected = selectedProfile?.id == profile.id
+                            HStack(spacing: 5) {
+                                Button {
+                                    model.selectedRemoteHostProfileID = profile.id
+                                    preflightReport = nil
+                                } label: {
+                                    Text(profile.displayTitle)
+                                        .font(.system(size: 11, weight: selected ? .semibold : .regular))
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    beginEditingProfile(profile)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    model.deleteRemoteHostProfile(id: profile.id)
+                                    if preflightReport?.destination == profile.sshDestination {
+                                        preflightReport = nil
+                                    }
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(
+                                Capsule().fill(selected ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.10))
+                            )
+                            .overlay(
+                                Capsule().stroke(selected ? Color.accentColor.opacity(0.55) : Color.clear, lineWidth: 1)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var profileEditorCard: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField(lang.t("setup.remote.editor.alias"), text: $draftAlias)
+                        .textFieldStyle(.roundedBorder)
+                    TextField(lang.t("setup.remote.editor.port"), text: $draftPort)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 72)
+                }
+                HStack(spacing: 8) {
+                    TextField(lang.t("setup.remote.editor.user"), text: $draftUser)
+                        .textFieldStyle(.roundedBorder)
+                    TextField(lang.t("setup.remote.editor.host"), text: $draftHost)
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack(spacing: 8) {
+                    TextField(lang.t("setup.remote.editor.identity"), text: $draftIdentityFile)
+                        .textFieldStyle(.roundedBorder)
+                    Picker("", selection: $draftScope) {
+                        Text("Claude").tag(RemoteHookAgentScope.claude)
+                        Text("Codex").tag(RemoteHookAgentScope.codex)
+                        Text(lang.t("setup.remote.scope.all")).tag(RemoteHookAgentScope.all)
+                    }
+                    .labelsHidden()
+                    .frame(width: 110)
+                }
+                HStack {
+                    Spacer()
+                    Button(lang.t("setup.remote.editor.cancel")) {
+                        isEditingProfile = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button(lang.t("setup.remote.editor.save")) {
+                        let parsedPort = Int(draftPort.trimmingCharacters(in: .whitespaces)) ?? 22
+                        let saved = RemoteHostProfile(
+                            id: draftProfileID ?? UUID(),
+                            alias: draftAlias,
+                            user: draftUser,
+                            host: draftHost.isEmpty ? draftAlias : draftHost,
+                            port: parsedPort,
+                            identityFile: draftIdentityFile,
+                            agentScope: draftScope
+                        )
+                        model.upsertRemoteHostProfile(saved)
+                        preflightReport = nil
+                        isEditingProfile = false
+                    }
+                    .controlSize(.small)
+                    .disabled(draftHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftAlias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(4)
+        }
+    }
+
+    @ViewBuilder
+    private func preflightSection(for profile: RemoteHostProfile) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Button {
+                    guard !isRunningPreflight else { return }
+                    isRunningPreflight = true
+                    preflightReport = nil
+                    let targetProfile = profile
+                    Task {
+                        let report = await Task.detached(priority: .utility) {
+                            RemoteSSHPreflightRunner.runPreflight(for: targetProfile)
+                        }.value
+                        await MainActor.run {
+                            preflightReport = report
+                            isRunningPreflight = false
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if isRunningPreflight {
+                            ProgressView()
+                                .controlSize(.mini)
+                        } else {
+                            Image(systemName: "stethoscope")
+                        }
+                        Text(isRunningPreflight ? lang.t("setup.remote.preflight.running") : lang.t("setup.remote.preflight.button"))
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(isRunningPreflight)
+
+                Text(profile.sshDestination)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+
+            if let report = preflightReport {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 4) {
+                        preflightStatusRow(
+                            ok: report.reachable,
+                            label: report.reachable
+                                ? lang.t("setup.remote.preflight.sshOk")
+                                : (report.rawError ?? lang.t("setup.remote.preflight.sshFail"))
+                        )
+                        if report.reachable {
+                            preflightStatusRow(
+                                ok: report.pythonVersion != nil,
+                                label: report.pythonVersion ?? lang.t("setup.remote.preflight.pyMissing")
+                            )
+                            preflightStatusRow(
+                                ok: report.hookScriptPresent,
+                                label: report.hookScriptPresent
+                                    ? lang.t("setup.remote.preflight.hookOk")
+                                    : lang.t("setup.remote.preflight.hookMissing")
+                            )
+                            preflightStatusRow(
+                                ok: report.forwardedSocketPresent,
+                                label: report.forwardedSocketPresent
+                                    ? lang.t("setup.remote.preflight.sockOk")
+                                    : lang.t("setup.remote.preflight.sockMissing")
+                            )
+                            if let unlink = report.streamLocalBindUnlinkEnabled {
+                                preflightStatusRow(
+                                    ok: unlink,
+                                    label: unlink
+                                        ? lang.t("setup.remote.preflight.unlinkOk")
+                                        : lang.t("setup.remote.preflight.unlinkOff")
+                                )
+                            }
+                        }
+                    }
+                    .font(.caption2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+    }
+
+    private func preflightStatusRow(ok: Bool, label: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(ok ? .green : .orange)
+            Text(label)
+                .foregroundStyle(.primary)
+        }
+    }
+
+    private func beginNewProfileDraft() {
+        draftProfileID = nil
+        draftAlias = ""
+        draftUser = ""
+        draftHost = ""
+        draftPort = "22"
+        draftIdentityFile = ""
+        draftScope = .claude
+        isEditingProfile = true
+    }
+
+    private func beginEditingProfile(_ profile: RemoteHostProfile) {
+        draftProfileID = profile.id
+        draftAlias = profile.alias
+        draftUser = profile.user
+        draftHost = profile.host
+        draftPort = "\(profile.port)"
+        draftIdentityFile = profile.identityFile
+        draftScope = profile.agentScope
+        isEditingProfile = true
     }
 
     @ViewBuilder

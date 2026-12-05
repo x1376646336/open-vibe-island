@@ -796,6 +796,74 @@ final class AppModel {
         ) != nil
     }
 
+    private static let remoteHostProfilesDefaultsKey = "remote.ssh.hostProfiles"
+    private static let remoteSelectedProfileDefaultsKey = "remote.ssh.selectedProfileID"
+
+    var remoteHostProfiles: [RemoteHostProfile] = [] {
+        didSet {
+            guard hasFinishedInit, remoteHostProfiles != oldValue else { return }
+            if let data = try? JSONEncoder().encode(remoteHostProfiles) {
+                UserDefaults.standard.set(data, forKey: Self.remoteHostProfilesDefaultsKey)
+            }
+            if let selected = selectedRemoteHostProfileID,
+               !remoteHostProfiles.contains(where: { $0.id == selected }) {
+                selectedRemoteHostProfileID = remoteHostProfiles.first?.id
+            }
+        }
+    }
+
+    var selectedRemoteHostProfileID: UUID? {
+        didSet {
+            guard hasFinishedInit, selectedRemoteHostProfileID != oldValue else { return }
+            if let selectedRemoteHostProfileID {
+                UserDefaults.standard.set(selectedRemoteHostProfileID.uuidString, forKey: Self.remoteSelectedProfileDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.remoteSelectedProfileDefaultsKey)
+            }
+        }
+    }
+
+    var selectedRemoteHostProfile: RemoteHostProfile? {
+        guard let selectedRemoteHostProfileID else { return remoteHostProfiles.first }
+        return remoteHostProfiles.first { $0.id == selectedRemoteHostProfileID } ?? remoteHostProfiles.first
+    }
+
+    func upsertRemoteHostProfile(_ profile: RemoteHostProfile) {
+        if let index = remoteHostProfiles.firstIndex(where: { $0.id == profile.id }) {
+            remoteHostProfiles[index] = profile
+        } else {
+            remoteHostProfiles.append(profile)
+        }
+        selectedRemoteHostProfileID = profile.id
+    }
+
+    func deleteRemoteHostProfile(id: UUID) {
+        remoteHostProfiles.removeAll { $0.id == id }
+        if selectedRemoteHostProfileID == id {
+            selectedRemoteHostProfileID = remoteHostProfiles.first?.id
+        }
+    }
+
+    @discardableResult
+    func importRemoteHostsFromSSHConfig(configURL: URL? = nil) -> Int {
+        let discovered = configURL.map { SSHConfigHostDiscovery.discoverHosts(configURL: $0) }
+            ?? SSHConfigHostDiscovery.discoverHosts()
+        var added = 0
+        for host in discovered {
+            let duplicate = remoteHostProfiles.contains {
+                $0.alias == host.alias && $0.host == host.host && $0.port == host.port && $0.user == host.user
+            }
+            if !duplicate {
+                remoteHostProfiles.append(host)
+                added += 1
+            }
+        }
+        if selectedRemoteHostProfileID == nil {
+            selectedRemoteHostProfileID = remoteHostProfiles.first?.id
+        }
+        return added
+    }
+
     private func syncObserveOnlyHostApps() {
         bridgeServer.setObserveOnlyHostApps(HostedAppPolicy.observeOnlyAppNames(from: hostedAppRules))
     }
@@ -1101,6 +1169,17 @@ final class AppModel {
             hostedAppRules = HostedAppPolicy.mergedWithBuiltIns(decodedHosted)
         } else {
             hostedAppRules = HostedAppPolicy.defaultRules
+        }
+        if let remoteData = UserDefaults.standard.data(forKey: Self.remoteHostProfilesDefaultsKey),
+           let decodedProfiles = try? JSONDecoder().decode([RemoteHostProfile].self, from: remoteData) {
+            remoteHostProfiles = decodedProfiles
+        }
+        if let rawSelectedID = UserDefaults.standard.string(forKey: Self.remoteSelectedProfileDefaultsKey),
+           let uuid = UUID(uuidString: rawSelectedID),
+           remoteHostProfiles.contains(where: { $0.id == uuid }) {
+            selectedRemoteHostProfileID = uuid
+        } else {
+            selectedRemoteHostProfileID = remoteHostProfiles.first?.id
         }
         syncObserveOnlyHostApps()
 

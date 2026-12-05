@@ -414,3 +414,44 @@
 
 /* Window Titles */
 "window.settings" = "Open Island 设置";
+
+/* SSH Remote */
+"setup.remote.section" = "远程";
+"setup.remote.beta" = "Beta";
+"setup.remote.title" = "SSH 远程会话";
+"setup.remote.activeCount" = "%@ 个活跃会话";
+"setup.remote.noSessions" = "暂无远程会话";
+"setup.remote.desc" = "通过 SSH Unix 套接字转发实时监控远端服务器上的 Claude Code 与 Codex 会话。";
+"setup.remote.socketReady" = "本地套接字就绪";
+"setup.remote.socketMissing" = "未检测到本地套接字";
+"setup.remote.profiles.title" = "已保存的 SSH 主机";
+"setup.remote.profiles.importSSH" = "导入 ~/.ssh/config";
+"setup.remote.profiles.importedCount" = "已从 ~/.ssh/config 导入 %@ 台主机。";
+"setup.remote.profiles.importedNone" = "~/.ssh/config 中没有可导入的新主机。";
+"setup.remote.profiles.add" = "新增主机";
+"setup.remote.profiles.empty" = "保存远程主机配置或从 ~/.ssh/config 导入，即可自动生成专属部署与隧道命令。";
+"setup.remote.editor.alias" = "别名（如 gpu-dev）";
+"setup.remote.editor.port" = "端口";
+"setup.remote.editor.user" = "用户名";
+"setup.remote.editor.host" = "主机地址 / IP";
+"setup.remote.editor.identity" = "私钥路径（可选）";
+"setup.remote.editor.cancel" = "取消";
+"setup.remote.editor.save" = "保存主机";
+"setup.remote.scope.all" = "Claude + Codex";
+"setup.remote.step1.title" = "部署 Hook 到远端服务器";
+"setup.remote.step1.desc" = "在 Open Island 仓库目录运行：";
+"setup.remote.step2.title" = "配置套接字转发连接";
+"setup.remote.step2.desc" = "添加到本机 ~/.ssh/config（推荐）：";
+"setup.remote.step2.direct" = "或直接命令行连接：";
+"setup.remote.sshdTip" = "远端 /etc/ssh/sshd_config 需开启 `StreamLocalBindUnlink yes`，断线重连才不会报端口占用。";
+"setup.remote.preflight.button" = "测试 SSH 连通性";
+"setup.remote.preflight.running" = "检测中…";
+"setup.remote.preflight.sshOk" = "SSH 非交互连接正常";
+"setup.remote.preflight.sshFail" = "SSH 检测失败";
+"setup.remote.preflight.pyMissing" = "远端 PATH 中未找到 python3";
+"setup.remote.preflight.hookOk" = "已安装 ~/.local/bin/open-island-hooks.py";
+"setup.remote.preflight.hookMissing" = "尚未部署远端 Hook 脚本";
+"setup.remote.preflight.sockOk" = "远端转发 Unix 套接字已在监听";
+"setup.remote.preflight.sockMissing" = "未检测到转发套接字（需使用 RemoteForward / ssh -R 建立连接）";
+"setup.remote.preflight.unlinkOk" = "检测到 StreamLocalBindUnlink yes";
+"setup.remote.preflight.unlinkOff" = "sshd_config 未启用 StreamLocalBindUnlink";

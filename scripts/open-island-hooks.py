@@ -92,12 +92,33 @@ def current_tty():
 
     return None
 
+def current_tmux_location(env):
+    if not env.get("TMUX_PANE"):
+        return None
+    import shutil
+    tmux_bin = shutil.which("tmux")
+    if not tmux_bin:
+        return None
+    try:
+        result = subprocess.run(
+            [tmux_bin, "display-message", "-p", "#S:#I.#P"],
+            capture_output=True, text=True, timeout=1.5,
+        )
+        loc = result.stdout.strip()
+        return loc or None
+    except Exception:
+        return None
+
+
 # ---------------------------------------------------------------------------
 # Runtime context enrichment
 # ---------------------------------------------------------------------------
 
-def enrich_payload(payload, env):
-    """Fill in terminal_app / terminal_tty / terminal_session_id from env."""
+def enrich_payload(payload, env, source="codex"):
+    """Fill in terminal_app / terminal_tty / terminal_session_id / remote title."""
+    if not payload.get("hook_source") and source:
+        payload["hook_source"] = source
+
     if not payload.get("terminal_app"):
         app = infer_terminal_app(env)
         if app:
@@ -113,6 +134,14 @@ def enrich_payload(payload, env):
         tty = current_tty()
         if tty:
             payload["terminal_tty"] = tty
+
+    if not payload.get("terminal_title"):
+        host_label = (env.get("OPEN_ISLAND_REMOTE_HOST") or socket.gethostname().split(".")[0]).strip()
+        tmux_loc = current_tmux_location(env)
+        if host_label and tmux_loc:
+            payload["terminal_title"] = f"[{host_label}] tmux {tmux_loc}"
+        elif host_label:
+            payload["terminal_title"] = f"[{host_label}]"
 
     # No AppleScript terminal locator — only available on macOS with the
     # native Swift binary.  Remote Python hook relies on env vars only.
@@ -253,7 +282,7 @@ def main():
         env = os.environ
 
         # Enrich with runtime context
-        payload = enrich_payload(payload, env)
+        payload = enrich_payload(payload, env, source=source)
 
         # Mark as remote so the UI can distinguish SSH sessions.
         payload["remote"] = True

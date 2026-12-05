@@ -414,3 +414,44 @@
 
 /* Window Titles */
 "window.settings" = "Open Island Settings";
+
+/* SSH Remote */
+"setup.remote.section" = "Remote";
+"setup.remote.beta" = "Beta";
+"setup.remote.title" = "SSH Remote";
+"setup.remote.activeCount" = "%@ active";
+"setup.remote.noSessions" = "No remote sessions";
+"setup.remote.desc" = "Monitor Claude Code and Codex sessions running on remote servers over SSH socket forwarding.";
+"setup.remote.socketReady" = "Local Socket Ready";
+"setup.remote.socketMissing" = "Socket Not Found";
+"setup.remote.profiles.title" = "Saved SSH Hosts";
+"setup.remote.profiles.importSSH" = "Import ~/.ssh/config";
+"setup.remote.profiles.importedCount" = "Imported %@ host(s) from ~/.ssh/config.";
+"setup.remote.profiles.importedNone" = "No new hosts found in ~/.ssh/config.";
+"setup.remote.profiles.add" = "Add Host";
+"setup.remote.profiles.empty" = "Save a host profile or import from ~/.ssh/config to generate ready-to-run commands.";
+"setup.remote.editor.alias" = "Alias (e.g. gpu-dev)";
+"setup.remote.editor.port" = "Port";
+"setup.remote.editor.user" = "User";
+"setup.remote.editor.host" = "Host / IP";
+"setup.remote.editor.identity" = "IdentityFile (optional)";
+"setup.remote.editor.cancel" = "Cancel";
+"setup.remote.editor.save" = "Save Host";
+"setup.remote.scope.all" = "Claude + Codex";
+"setup.remote.step1.title" = "Deploy hooks to remote server";
+"setup.remote.step1.desc" = "Run from the Open Island repo directory:";
+"setup.remote.step2.title" = "Connect with socket forwarding";
+"setup.remote.step2.desc" = "Add to ~/.ssh/config (recommended):";
+"setup.remote.step2.direct" = "Or connect directly:";
+"setup.remote.sshdTip" = "The remote sshd needs `StreamLocalBindUnlink yes` in /etc/ssh/sshd_config for reliable reconnects.";
+"setup.remote.preflight.button" = "Test SSH Preflight";
+"setup.remote.preflight.running" = "Checking…";
+"setup.remote.preflight.sshOk" = "SSH reachable (BatchMode)";
+"setup.remote.preflight.sshFail" = "SSH check failed";
+"setup.remote.preflight.pyMissing" = "python3 not found in remote PATH";
+"setup.remote.preflight.hookOk" = "~/.local/bin/open-island-hooks.py installed";
+"setup.remote.preflight.hookMissing" = "Hook script not yet deployed";
+"setup.remote.preflight.sockOk" = "Forwarded remote Unix socket active";
+"setup.remote.preflight.sockMissing" = "Forwarded socket missing (connect with RemoteForward / ssh -R)";
+"setup.remote.preflight.unlinkOk" = "StreamLocalBindUnlink yes detected";
+"setup.remote.preflight.unlinkOff" = "StreamLocalBindUnlink is disabled in sshd_config";
