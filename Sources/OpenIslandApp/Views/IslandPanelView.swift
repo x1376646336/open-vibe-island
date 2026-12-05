@@ -595,6 +595,10 @@ struct IslandPanelView: View {
                 VStack(spacing: 0) {
                     sessionPanelHeader(referenceDate: referenceDate)
 
+                    if model.pendingApprovalSessions.count >= 2 {
+                        bulkApprovalBar
+                    }
+
                     ScrollView(.vertical) {
                         sessionRowsContent(referenceDate: referenceDate)
                     }
@@ -758,6 +762,40 @@ struct IslandPanelView: View {
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(.white.opacity(0.055))
+                .frame(height: 1)
+        }
+    }
+
+    private var bulkApprovalBar: some View {
+        let count = model.pendingApprovalSessions.count
+        return HStack(spacing: 8) {
+            Image(systemName: "shield.lefthalf.filled")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.orange)
+
+            Text(lang.t("approval.pendingCount", count))
+                .font(.system(size: 11.2, weight: .semibold))
+                .foregroundStyle(V6Palette.paper.opacity(0.9))
+
+            Spacer(minLength: 8)
+
+            Button(lang.t("approval.denyAll")) {
+                model.denyAllPendingPermissions()
+            }
+            .buttonStyle(IslandActionButtonStyle(kind: .secondary))
+
+            Button(lang.t("approval.allowAll")) {
+                model.approveAllPendingPermissions()
+            }
+            .buttonStyle(IslandActionButtonStyle(kind: .primary))
+        }
+        .padding(.leading, sessionListSideInset)
+        .padding(.trailing, sessionListSideInset)
+        .padding(.vertical, 8)
+        .background(.orange.opacity(0.08))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(.orange.opacity(0.22))
                 .frame(height: 1)
         }
     }
@@ -1297,6 +1335,7 @@ private struct IslandSessionRow: View {
     @State private var detailOverride: Bool?
     @State private var isSubagentsExpanded = false
     @State private var replyText: String = ""
+    @State private var planRevisionFeedback: String = ""
 
     private var claudeSubagents: [ClaudeSubagentInfo] {
         session.claudeMetadata?.activeSubagents ?? []
@@ -1846,7 +1885,16 @@ private struct IslandSessionRow: View {
 
     // MARK: - Approval action area
 
+    @ViewBuilder
     private var approvalActionBody: some View {
+        if session.permissionRequest?.toolName == "ExitPlanMode" {
+            exitPlanApprovalBody
+        } else {
+            standardApprovalBody
+        }
+    }
+
+    private var standardApprovalBody: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(lang.t("approval.toolPermissionRequested"))
                 .font(.system(size: 12.5, weight: .semibold))
@@ -1880,7 +1928,18 @@ private struct IslandSessionRow: View {
                     .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
                 Button(session.permissionRequest?.primaryActionTitle ?? lang.t("approval.allowOnce")) { onApprove?(.allowOnce) }
                     .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
-                if let toolName = session.permissionRequest?.toolName {
+            }
+
+            if session.tool.supportsUpdatedPermissions {
+                let suggestions = session.permissionRequest?.suggestedUpdates ?? []
+                if !suggestions.isEmpty {
+                    ForEach(Array(suggestions.prefix(2).enumerated()), id: \.offset) { _, update in
+                        Button(update.displayLabel) {
+                            onApprove?(.allowWithUpdates([update]))
+                        }
+                        .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
+                    }
+                } else if let toolName = session.permissionRequest?.toolName {
                     Button(lang.t("approval.alwaysAllow", toolName)) {
                         let rule = ClaudePermissionRuleValue(toolName: toolName)
                         let update = ClaudePermissionUpdate.addRules(
@@ -1892,8 +1951,154 @@ private struct IslandSessionRow: View {
                     }
                     .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
                 }
+                Button(lang.t("approval.denyAndStop")) {
+                    onApprove?(.denyAndInterrupt)
+                }
+                .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
             }
         }
+    }
+
+    private var exitPlanApprovalBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Text(lang.t("exitPlan.title"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(V6Palette.paper.opacity(0.92))
+                Spacer()
+            }
+
+            if let planMarkdown = session.permissionRequest?.planPreview?.trimmedForNotificationCard,
+               !planMarkdown.isEmpty {
+                AutoHeightScrollView(maxHeight: 140) {
+                    Markdown(planMarkdown)
+                        .markdownTheme(.completionCard)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color.white.opacity(0.045))
+                )
+            }
+
+            if let requested = session.permissionRequest?.requestedPermissionsSummary,
+               !requested.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(lang.t("exitPlan.requestedPermissions"))
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(V6Palette.paper.opacity(0.52))
+                    ForEach(requested.prefix(4), id: \.self) { entry in
+                        Text("• \(entry)")
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(V6Palette.paper.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                }
+            }
+
+            VStack(spacing: 6) {
+                exitPlanModeButton(
+                    title: lang.t("exitPlan.manualApprove"),
+                    subtitle: lang.t("exitPlan.manualApproveDesc"),
+                    kind: .warning
+                ) {
+                    onApprove?(.allowWithUpdates([
+                        .setMode(destination: .session, mode: .default)
+                    ]))
+                }
+
+                exitPlanModeButton(
+                    title: lang.t("exitPlan.autoMode"),
+                    subtitle: lang.t("exitPlan.autoModeDesc"),
+                    kind: .primary
+                ) {
+                    onApprove?(.allowWithUpdates([
+                        .setMode(destination: .session, mode: .auto)
+                    ]))
+                }
+
+                exitPlanModeButton(
+                    title: lang.t("exitPlan.bypass"),
+                    subtitle: lang.t("exitPlan.bypassDesc"),
+                    kind: .primary
+                ) {
+                    onApprove?(.allowWithUpdates([
+                        .setMode(destination: .session, mode: .bypassPermissions)
+                    ]))
+                }
+            }
+
+            HStack(spacing: 8) {
+                ReplyTextField(
+                    placeholder: lang.t("exitPlan.feedbackPlaceholder", session.tool.displayName),
+                    text: $planRevisionFeedback,
+                    onSubmit: { submitPlanRevisionFeedback() }
+                )
+                .frame(height: 30)
+                .padding(.horizontal, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.white.opacity(0.055))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(.white.opacity(0.10))
+                )
+
+                let trimmedFeedback = planRevisionFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+                Button(trimmedFeedback.isEmpty ? lang.t("approval.deny") : lang.t("exitPlan.sendFeedback")) {
+                    if trimmedFeedback.isEmpty {
+                        onApprove?(.deny)
+                    } else {
+                        submitPlanRevisionFeedback()
+                    }
+                }
+                .buttonStyle(IslandActionButtonStyle(kind: .secondary))
+            }
+        }
+    }
+
+    private func exitPlanModeButton(
+        title: String,
+        subtitle: String,
+        kind: IslandActionButtonStyle.Kind,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(V6Palette.paper.opacity(0.95))
+                    Text(subtitle)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(V6Palette.paper.opacity(0.55))
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                kind == .warning ? Color.orange.opacity(0.16) : Color.white.opacity(0.065),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(kind == .warning ? Color.orange.opacity(0.38) : Color.white.opacity(0.12), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func submitPlanRevisionFeedback() {
+        let trimmed = planRevisionFeedback.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        planRevisionFeedback = ""
+        onApprove?(.denyWithMessage(trimmed))
     }
 
     // MARK: - Question action area

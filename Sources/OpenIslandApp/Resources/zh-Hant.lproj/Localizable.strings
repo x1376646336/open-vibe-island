@@ -261,7 +261,21 @@
 "approval.deny" = "拒絕";
 "approval.allowOnce" = "允許一次";
 "approval.alwaysAllow" = "始終允許（%@）";
+"approval.allowAll" = "全部允許";
+"approval.denyAll" = "全部拒絕";
+"approval.denyAndStop" = "拒絕並中止";
+"approval.pendingCount" = "%lld 個待核准";
 "approval.interruptedNotice" = "等待確認時連線中斷，請回到終端機或 IDE 確認進度。";
+"exitPlan.title" = "退出計畫模式";
+"exitPlan.requestedPermissions" = "請求的權限：";
+"exitPlan.manualApprove" = "手動核准";
+"exitPlan.manualApproveDesc" = "逐一審核每步操作 · 最安全";
+"exitPlan.autoMode" = "自動模式";
+"exitPlan.autoModeDesc" = "由 Claude 判斷每個操作是否安全";
+"exitPlan.bypass" = "自動核准權限";
+"exitPlan.bypassDesc" = "本工作階段自動核准後續權限請求";
+"exitPlan.feedbackPlaceholder" = "告訴 %@ 需要修改什麼…";
+"exitPlan.sendFeedback" = "回饋修改";
 
 /* Island Panel - Subagents & Tasks */
 "subagents.title" = "子代理 (%lld)";

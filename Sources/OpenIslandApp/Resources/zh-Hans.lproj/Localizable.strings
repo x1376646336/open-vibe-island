@@ -261,7 +261,21 @@
 "approval.deny" = "拒绝";
 "approval.allowOnce" = "允许一次";
 "approval.alwaysAllow" = "始终允许（%@）";
+"approval.allowAll" = "全部允许";
+"approval.denyAll" = "全部拒绝";
+"approval.denyAndStop" = "拒绝并中止";
+"approval.pendingCount" = "%lld 个待审批";
 "approval.interruptedNotice" = "等待确认时连接被中断，请回到终端或 IDE 确认进度。";
+"exitPlan.title" = "退出计划模式";
+"exitPlan.requestedPermissions" = "请求的权限：";
+"exitPlan.manualApprove" = "手动审批";
+"exitPlan.manualApproveDesc" = "逐一审核每步操作 · 最安全";
+"exitPlan.autoMode" = "自动模式";
+"exitPlan.autoModeDesc" = "由 Claude 判断每个操作是否安全";
+"exitPlan.bypass" = "自动批准权限";
+"exitPlan.bypassDesc" = "本会话自动批准后续权限请求";
+"exitPlan.feedbackPlaceholder" = "告诉 %@ 需要修改什么…";
+"exitPlan.sendFeedback" = "反馈修改";
 
 
 /* Island Panel - Subagents & Tasks */

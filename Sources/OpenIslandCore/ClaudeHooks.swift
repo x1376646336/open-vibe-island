@@ -781,7 +781,7 @@ public extension ClaudeHookPayload {
         // For object-type tool inputs, extract the most relevant field
         // instead of serializing the entire JSON structure.
         if case let .object(obj) = toolInput {
-            let keyPriority = ["command", "file_path", "pattern", "query", "prompt", "description", "skill", "url"]
+            let keyPriority = ["command", "file_path", "pattern", "query", "prompt", "description", "skill", "url", "plan"]
             for key in keyPriority {
                 if let val = obj[key]?.stringValue, !val.isEmpty {
                     return clipped(val)
@@ -789,6 +789,43 @@ public extension ClaudeHookPayload {
             }
         }
         return clipped(stringValue(for: toolInput))
+    }
+
+    /// Markdown plan content supplied on `ExitPlanMode` permission requests.
+    var exitPlanMarkdown: String? {
+        guard toolName == "ExitPlanMode",
+              case let .object(obj) = toolInput,
+              let plan = obj["plan"]?.stringValue?
+                  .trimmingCharacters(in: .whitespacesAndNewlines),
+              !plan.isEmpty else {
+            return nil
+        }
+        return plan
+    }
+
+    /// Human-readable summary of requested permissions inside `ExitPlanMode` `allowedPrompts`.
+    var exitPlanRequestedPermissions: [String] {
+        guard toolName == "ExitPlanMode",
+              case let .object(obj) = toolInput,
+              case let .array(prompts) = obj["allowedPrompts"] else {
+            return []
+        }
+
+        return prompts.compactMap { item -> String? in
+            if case let .string(text) = item {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
+            guard case let .object(dict) = item else { return nil }
+            let tool = dict["tool"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let prompt = dict["prompt"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            switch (tool.isEmpty, prompt.isEmpty) {
+            case (false, false): return "\(tool): \(prompt)"
+            case (true, false):  return prompt
+            case (false, true):  return tool
+            case (true, true):   return nil
+            }
+        }
     }
 
     var toolResponsePreview: String? {

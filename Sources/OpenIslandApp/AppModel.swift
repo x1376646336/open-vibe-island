@@ -648,6 +648,9 @@ final class AppModel {
     @ObservationIgnored
     private let notificationSoundPlayer: @MainActor @Sendable (NotificationSoundEvent, Bool) -> Void
 
+    @ObservationIgnored
+    private let bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)?
+
 
     @ObservationIgnored
     var harnessRuntimeMonitor: HarnessRuntimeMonitor? {
@@ -740,12 +743,14 @@ final class AppModel {
         notificationSoundPlayer: @escaping @MainActor @Sendable (NotificationSoundEvent, Bool) -> Void = { event, isMuted in
             NotificationSoundService.playNotification(for: event, isMuted: isMuted)
         },
-        quietScenes: QuietSceneMonitor? = nil
+        quietScenes: QuietSceneMonitor? = nil,
+        bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)? = nil
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
         self.notificationSoundPlayer = notificationSoundPlayer
         self.quietScenes = quietScenes ?? QuietSceneMonitor()
+        self.bridgeCommandSender = bridgeCommandSender
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
@@ -1646,6 +1651,29 @@ final class AppModel {
         )
     }
 
+    var pendingApprovalSessions: [AgentSession] {
+        state.sessions.filter { session in
+            guard session.isVisibleInIsland,
+                  session.phase == .waitingForApproval,
+                  let request = session.permissionRequest else {
+                return false
+            }
+            return !request.requiresTerminalApproval
+        }
+    }
+
+    func approveAllPendingPermissions() {
+        for session in pendingApprovalSessions {
+            approvePermission(for: session.id, action: .allowOnce)
+        }
+    }
+
+    func denyAllPendingPermissions() {
+        for session in pendingApprovalSessions {
+            approvePermission(for: session.id, action: .deny)
+        }
+    }
+
     func approvePermission(for sessionID: String, action: ApprovalAction) {
         guard let session = state.session(id: sessionID) else {
             return
@@ -1658,6 +1686,16 @@ final class AppModel {
         case .deny:
             resolution = .deny(message: "Permission denied in Open Island.", interrupt: false)
             message = "Denying permission for \(session.title)."
+        case let .denyWithMessage(feedback):
+            let trimmed = feedback.trimmingCharacters(in: .whitespacesAndNewlines)
+            resolution = .deny(
+                message: trimmed.isEmpty ? "Permission denied in Open Island." : trimmed,
+                interrupt: false
+            )
+            message = "Sending feedback for \(session.title)."
+        case .denyAndInterrupt:
+            resolution = .deny(message: "Permission denied in Open Island.", interrupt: true)
+            message = "Denying and stopping \(session.title)."
         case .allowOnce:
             resolution = .allowOnce()
             message = "Approving permission for \(session.title)."
@@ -1731,7 +1769,11 @@ final class AppModel {
             }
 
             do {
-                try await self.bridgeClient.send(command)
+                if let bridgeCommandSender = self.bridgeCommandSender {
+                    try await bridgeCommandSender(command)
+                } else {
+                    try await self.bridgeClient.send(command)
+                }
             } catch {
                 self.lastActionMessage = "Failed to send bridge command: \(error.localizedDescription)"
             }

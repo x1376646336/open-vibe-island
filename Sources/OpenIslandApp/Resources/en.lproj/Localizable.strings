@@ -261,7 +261,21 @@
 "approval.deny" = "No";
 "approval.allowOnce" = "Yes";
 "approval.alwaysAllow" = "Always Allow (%@)";
+"approval.allowAll" = "Allow All";
+"approval.denyAll" = "Deny All";
+"approval.denyAndStop" = "Deny & Stop";
+"approval.pendingCount" = "%lld pending approvals";
 "approval.interruptedNotice" = "Interrupted while waiting for approval — check the terminal or IDE session.";
+"exitPlan.title" = "Exit Plan Mode";
+"exitPlan.requestedPermissions" = "Requested permissions:";
+"exitPlan.manualApprove" = "Manual Approval";
+"exitPlan.manualApproveDesc" = "Review each tool step carefully · safest";
+"exitPlan.autoMode" = "Auto Mode";
+"exitPlan.autoModeDesc" = "Let Claude judge whether each action is safe";
+"exitPlan.bypass" = "Bypass Permissions";
+"exitPlan.bypassDesc" = "Auto-approve permissions for this session";
+"exitPlan.feedbackPlaceholder" = "Tell %@ what to change…";
+"exitPlan.sendFeedback" = "Revise";
 
 
 /* Island Panel - Subagents & Tasks */

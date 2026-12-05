@@ -101,6 +101,17 @@ public enum AgentTool: String, CaseIterable, Codable, Sendable {
         }
     }
 
+    /// True only for integrations whose hook protocol supports structured
+    /// `ClaudePermissionUpdate` payloads (such as rule additions or mode changes).
+    public var supportsUpdatedPermissions: Bool {
+        switch self {
+        case .claudeCode, .qoder, .qwenCode, .factory, .codebuddy:
+            true
+        default:
+            false
+        }
+    }
+
     /// Per-tool brand color used by the closed island right-slot "agents"
     /// variant (and reused by v7 session rows / notifications later).
     /// Palette is hard-coded from the v6 Claude Design handoff so every
@@ -222,6 +233,23 @@ public struct PermissionRequest: Equatable, Identifiable, Codable, Sendable {
     public var toolUseID: String?
     public var suggestedUpdates: [ClaudePermissionUpdate]
     public var requiresTerminalApproval: Bool
+    public var planPreview: String?
+    public var requestedPermissionsSummary: [String]
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case summary
+        case affectedPath
+        case primaryActionTitle
+        case secondaryActionTitle
+        case toolName
+        case toolUseID
+        case suggestedUpdates
+        case requiresTerminalApproval
+        case planPreview
+        case requestedPermissionsSummary
+    }
 
     public init(
         id: UUID = UUID(),
@@ -233,7 +261,9 @@ public struct PermissionRequest: Equatable, Identifiable, Codable, Sendable {
         toolName: String? = nil,
         toolUseID: String? = nil,
         suggestedUpdates: [ClaudePermissionUpdate] = [],
-        requiresTerminalApproval: Bool = false
+        requiresTerminalApproval: Bool = false,
+        planPreview: String? = nil,
+        requestedPermissionsSummary: [String] = []
     ) {
         self.id = id
         self.title = title
@@ -245,6 +275,24 @@ public struct PermissionRequest: Equatable, Identifiable, Codable, Sendable {
         self.toolUseID = toolUseID
         self.suggestedUpdates = suggestedUpdates
         self.requiresTerminalApproval = requiresTerminalApproval
+        self.planPreview = planPreview
+        self.requestedPermissionsSummary = requestedPermissionsSummary
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        summary = try container.decode(String.self, forKey: .summary)
+        affectedPath = try container.decode(String.self, forKey: .affectedPath)
+        primaryActionTitle = try container.decode(String.self, forKey: .primaryActionTitle)
+        secondaryActionTitle = try container.decode(String.self, forKey: .secondaryActionTitle)
+        toolName = try container.decodeIfPresent(String.self, forKey: .toolName)
+        toolUseID = try container.decodeIfPresent(String.self, forKey: .toolUseID)
+        suggestedUpdates = try container.decodeIfPresent([ClaudePermissionUpdate].self, forKey: .suggestedUpdates) ?? []
+        requiresTerminalApproval = try container.decodeIfPresent(Bool.self, forKey: .requiresTerminalApproval) ?? false
+        planPreview = try container.decodeIfPresent(String.self, forKey: .planPreview)
+        requestedPermissionsSummary = try container.decodeIfPresent([String].self, forKey: .requestedPermissionsSummary) ?? []
     }
 }
 
@@ -370,6 +418,8 @@ public struct QuestionPromptResponse: Equatable, Codable, Sendable {
 /// User-facing approval action shown in the island notification card.
 public enum ApprovalAction: Sendable {
     case deny
+    case denyWithMessage(String)
+    case denyAndInterrupt
     case allowOnce
     case allowWithUpdates([ClaudePermissionUpdate])
 }
