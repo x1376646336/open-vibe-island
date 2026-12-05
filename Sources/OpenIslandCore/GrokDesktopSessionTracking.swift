@@ -1,3 +1,4 @@
+import Darwin
 import Dispatch
 import Foundation
 
@@ -931,8 +932,9 @@ public final class GrokDesktopWatcher: @unchecked Sendable {
     private let queue = DispatchQueue(label: "app.openisland.grok.desktop-watcher")
     private var timer: DispatchSourceTimer?
     private var observations: [String: Observation] = [:]
+    private var fileWatchers: [String: DispatchSourceFileSystemObject] = [:]
 
-    public init(pollInterval: TimeInterval = 2.0) {
+    public init(pollInterval: TimeInterval = 1.0) {
         self.pollInterval = pollInterval
     }
 
@@ -950,12 +952,26 @@ public final class GrokDesktopWatcher: @unchecked Sendable {
         queue.sync {
             timer?.cancel()
             timer = nil
+            for watcher in fileWatchers.values {
+                watcher.cancel()
+            }
+            fileWatchers.removeAll()
             observations.removeAll()
         }
     }
 
     private func syncLocked(targets: [GrokDesktopWatchTarget]) {
         let targetMap = Dictionary(uniqueKeysWithValues: targets.map { ($0.sessionID, $0) })
+
+        for (sessionID, existing) in observations {
+            guard let updatedTarget = targetMap[sessionID] else {
+                removeFileWatcherLocked(for: sessionID)
+                continue
+            }
+            if existing.target.eventsPath != updatedTarget.eventsPath {
+                removeFileWatcherLocked(for: sessionID)
+            }
+        }
 
         observations = observations.reduce(into: [:]) { partialResult, pair in
             guard let updatedTarget = targetMap[pair.key] else {
@@ -978,7 +994,15 @@ public final class GrokDesktopWatcher: @unchecked Sendable {
         if observations.isEmpty {
             timer?.cancel()
             timer = nil
+            for watcher in fileWatchers.values {
+                watcher.cancel()
+            }
+            fileWatchers.removeAll()
             return
+        }
+
+        for target in targets where fileWatchers[target.sessionID] == nil {
+            installFileWatcherLocked(for: target)
         }
 
         if timer == nil {
@@ -994,17 +1018,54 @@ public final class GrokDesktopWatcher: @unchecked Sendable {
         pollLocked()
     }
 
+    private func installFileWatcherLocked(for target: GrokDesktopWatchTarget) {
+        let fd = Darwin.open(target.eventsPath, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let sessionID = target.sessionID
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .extend, .rename, .delete],
+            queue: queue
+        )
+        source.setEventHandler { [weak self, weak source] in
+            guard let self else { return }
+            let flags = source?.data ?? []
+            if flags.contains(.delete) || flags.contains(.rename) {
+                self.removeFileWatcherLocked(for: sessionID)
+            }
+            self.pollSessionLocked(sessionID)
+        }
+        source.setCancelHandler {
+            Darwin.close(fd)
+        }
+        fileWatchers[sessionID] = source
+        source.resume()
+    }
+
+    private func removeFileWatcherLocked(for sessionID: String) {
+        if let watcher = fileWatchers.removeValue(forKey: sessionID) {
+            watcher.cancel()
+        }
+    }
+
     private func pollLocked() {
         let sessionIDs = Array(observations.keys)
         for sessionID in sessionIDs {
-            guard var observation = observations[sessionID] else {
-                continue
+            pollSessionLocked(sessionID)
+            if fileWatchers[sessionID] == nil, let target = observations[sessionID]?.target {
+                installFileWatcherLocked(for: target)
             }
-
-            let events = refresh(observation: &observation)
-            observations[sessionID] = observation
-            events.forEach { eventHandler?($0) }
         }
+    }
+
+    private func pollSessionLocked(_ sessionID: String) {
+        guard var observation = observations[sessionID] else {
+            return
+        }
+
+        let events = refresh(observation: &observation)
+        observations[sessionID] = observation
+        events.forEach { eventHandler?($0) }
     }
 
     private func makeObservation(for target: GrokDesktopWatchTarget) -> Observation {

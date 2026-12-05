@@ -907,44 +907,46 @@ final class NotchHostingView<Content: View>: NSHostingView<Content> {
 
 @MainActor
 final class NotchEventMonitors {
+    private static let moveThrottleInterval: TimeInterval = 0.025
+
     private var globalMoveMonitor: Any?
     private var localMoveMonitor: Any?
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
     private var lastMoveTime: TimeInterval = 0
+    private var trailingMoveWorkItem: DispatchWorkItem?
+    private var mouseMoveHandler: (@MainActor @Sendable (NSPoint) -> Void)?
 
     var isActive: Bool { globalMoveMonitor != nil }
 
-    /// Registers throttled mouse-move monitors plus click monitors for both
-    /// event destinations. The click handler receives `isLocalEvent: true`
-    /// from the local monitor (event delivered to this app) and `false` from
-    /// the global monitor (event delivered to another app, observe-only).
+    /// Registers throttled mouse-move monitors (with trailing-edge delivery so
+    /// fast flicks that come to rest on the notch are never dropped) plus click
+    /// monitors for both event destinations. The click handler receives
+    /// `isLocalEvent: true` from the local monitor (event delivered to this app)
+    /// and `false` from the global monitor (event delivered to another app,
+    /// observe-only).
     func start(
         mouseMoveHandler: @MainActor @escaping @Sendable (NSPoint) -> Void,
         mouseDownHandler: @MainActor @escaping @Sendable (NSPoint, _ isLocalEvent: Bool) -> Void
     ) {
-        let throttleInterval: TimeInterval = 0.05
+        self.mouseMoveHandler = mouseMoveHandler
 
-        nonisolated(unsafe) var sharedLastMove: TimeInterval = 0
-
-        globalMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { event in
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now - sharedLastMove >= throttleInterval else { return }
-            sharedLastMove = now
+        globalMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             let location = NSEvent.mouseLocation
-            Task { @MainActor in mouseMoveHandler(location) }
+            Task { @MainActor [weak self] in
+                self?.deliverMouseMove(location)
+            }
         }
 
-        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { event in
-            let now = ProcessInfo.processInfo.systemUptime
-            guard now - sharedLastMove >= throttleInterval else { return event }
-            sharedLastMove = now
+        localMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
             let location = NSEvent.mouseLocation
-            Task { @MainActor in mouseMoveHandler(location) }
+            Task { @MainActor [weak self] in
+                self?.deliverMouseMove(location)
+            }
             return event
         }
 
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { event in
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseDown) { _ in
             let location = NSEvent.mouseLocation
             Task { @MainActor in mouseDownHandler(location, false) }
         }
@@ -956,7 +958,38 @@ final class NotchEventMonitors {
         }
     }
 
+    private func deliverMouseMove(_ location: NSPoint) {
+        guard let mouseMoveHandler else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastMoveTime
+
+        if elapsed >= Self.moveThrottleInterval {
+            trailingMoveWorkItem?.cancel()
+            trailingMoveWorkItem = nil
+            lastMoveTime = now
+            mouseMoveHandler(location)
+            return
+        }
+
+        // Schedule a trailing sample so if the pointer stops moving inside the
+        // throttle window we still deliver its final resting coordinates.
+        if trailingMoveWorkItem == nil {
+            let delay = max(0.005, Self.moveThrottleInterval - elapsed)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, let handler = self.mouseMoveHandler else { return }
+                self.trailingMoveWorkItem = nil
+                self.lastMoveTime = ProcessInfo.processInfo.systemUptime
+                handler(NSEvent.mouseLocation)
+            }
+            trailingMoveWorkItem = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
     func stop() {
+        trailingMoveWorkItem?.cancel()
+        trailingMoveWorkItem = nil
+        mouseMoveHandler = nil
         if let m = globalMoveMonitor { NSEvent.removeMonitor(m) }
         if let m = localMoveMonitor { NSEvent.removeMonitor(m) }
         if let m = globalClickMonitor { NSEvent.removeMonitor(m) }

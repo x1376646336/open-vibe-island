@@ -105,9 +105,12 @@ public final class CodexAppServerClient: @unchecked Sendable {
     }
     private var pendingRequests: [Int: CheckedContinuation<Data, any Error>] = [:]
     private var nextRequestID = 1
+    private var isStopping = false
+    private var didNotifyDisconnect = false
     private let lock = NSLock()
 
     public var onNotification: (@Sendable (CodexAppServerNotification) -> Void)?
+    public var onDisconnect: (@Sendable () -> Void)?
 
     public init(codexPath: String = "/Applications/Codex.app/Contents/Resources/codex") {
         self.codexPath = codexPath
@@ -146,8 +149,17 @@ public final class CodexAppServerClient: @unchecked Sendable {
         proc.standardOutput = stdoutPipe
         proc.standardError = stderrPipe
 
+        lock.withLock {
+            isStopping = false
+            didNotifyDisconnect = false
+        }
+
         self.stdin = stdinPipe.fileHandleForWriting
         self.process = proc
+
+        proc.terminationHandler = { [weak self] _ in
+            self?.handleUnexpectedDisconnect()
+        }
 
         configureOutputHandlers(
             stdout: stdoutPipe.fileHandleForReading,
@@ -179,6 +191,7 @@ public final class CodexAppServerClient: @unchecked Sendable {
             let data = handle.availableData
             guard !data.isEmpty else {
                 handle.readabilityHandler = nil
+                self?.handleUnexpectedDisconnect()
                 return
             }
             self?.handleIncomingData(data)
@@ -195,20 +208,40 @@ public final class CodexAppServerClient: @unchecked Sendable {
 
     /// Stop the app-server subprocess.
     public func stop() {
+        let pending: [Int: CheckedContinuation<Data, any Error>] = lock.withLock {
+            isStopping = true
+            let current = pendingRequests
+            pendingRequests.removeAll()
+            return current
+        }
         stdoutReadHandle?.readabilityHandler = nil
         stderrReadHandle?.readabilityHandler = nil
         stdoutReadHandle = nil
         stderrReadHandle = nil
+        process?.terminationHandler = nil
         process?.terminate()
         process = nil
         stdin = nil
-        lock.lock()
-        let pending = pendingRequests
-        pendingRequests.removeAll()
-        lock.unlock()
         for (_, continuation) in pending {
             continuation.resume(throwing: CodexAppServerError.disconnected)
         }
+    }
+
+    private func handleUnexpectedDisconnect() {
+        let (shouldNotify, pending): (Bool, [Int: CheckedContinuation<Data, any Error>]) = lock.withLock {
+            guard !isStopping, !didNotifyDisconnect else {
+                return (false, [:])
+            }
+            didNotifyDisconnect = true
+            let current = pendingRequests
+            pendingRequests.removeAll()
+            return (true, current)
+        }
+        guard shouldNotify else { return }
+        for (_, continuation) in pending {
+            continuation.resume(throwing: CodexAppServerError.disconnected)
+        }
+        onDisconnect?()
     }
 
     // MARK: - Requests

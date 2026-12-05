@@ -78,6 +78,9 @@ final class ProcessMonitoringCoordinator {
     private var sessionAttachmentMonitorTask: Task<Void, Never>?
 
     @ObservationIgnored
+    private var activeSessionsActivity: NSObjectProtocol?
+
+    @ObservationIgnored
     private var wasCodexAppRunning = false
 
     @ObservationIgnored
@@ -154,6 +157,9 @@ final class ProcessMonitoringCoordinator {
         sessionAttachmentMonitorTask = Task { @MainActor [weak self] in
             guard let self else {
                 return
+            }
+            defer {
+                self.updateAppNapActivity(hasActiveSessions: false)
             }
 
             var nextFullReconcileAt = Date.distantPast
@@ -238,6 +244,10 @@ final class ProcessMonitoringCoordinator {
                 }
 
                 self.expireStalePiHeartbeatSessions()
+                let hasActiveAttentionOrRunning = self.state.sessions.contains { session in
+                    session.isVisibleInIsland && (session.phase == .running || session.phase.requiresAttention)
+                }
+                self.updateAppNapActivity(hasActiveSessions: hasActiveAttentionOrRunning)
 
                 let wakeInterval = Self.monitoringWakeInterval(
                     isResolvingInitialLiveSessions: self.isResolvingInitialLiveSessions,
@@ -285,6 +295,19 @@ final class ProcessMonitoringCoordinator {
             }
         }
         return isGrokAppRunning
+    }
+
+    private func updateAppNapActivity(hasActiveSessions: Bool) {
+        if hasActiveSessions {
+            guard activeSessionsActivity == nil else { return }
+            activeSessionsActivity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical],
+                reason: "Monitor active coding agent sessions without App Nap throttling"
+            )
+        } else if let activity = activeSessionsActivity {
+            ProcessInfo.processInfo.endActivity(activity)
+            activeSessionsActivity = nil
+        }
     }
 
     // MARK: - Reconciliation

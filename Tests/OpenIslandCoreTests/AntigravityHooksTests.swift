@@ -170,6 +170,30 @@ struct AntigravityHooksTests {
         #expect(reopened.lastUserInputAt == AntigravityConversationDiscovery.parseTimestamp("2026-12-03T10:30:31Z"))
     }
 
+    @Test
+    func transcriptReaderFlagsSubagentTranscriptsWithoutUserInput() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("antigravity-subagent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let transcriptURL = dir.appendingPathComponent("transcript.jsonl")
+        var lines = [
+            #"{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","created_at":"2026-12-04T08:50:24Z","content":"[Message] timestamp=2026-12-04T08:50:24Z sender=16b82c1d-2b4a-4614-8a26-3dfa08475ccf content=Inspect Actions"}"#,
+            #"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","created_at":"2026-12-04T08:50:25Z","content":""}"#,
+        ]
+        try lines.joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let subagent = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
+        #expect(subagent.isSubagentTranscript)
+
+        lines.append(#"{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T08:51:55Z","content":"为什么有两个状态"}"#)
+        try lines.joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
+
+        let userTakenOver = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
+        #expect(!userTakenOver.isSubagentTranscript)
+    }
+
     // MARK: - Runtime Context
 
     @Test

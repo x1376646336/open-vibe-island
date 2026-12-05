@@ -553,7 +553,7 @@ final class SessionDiscoveryCoordinator {
     @ObservationIgnored
     private var lastAntigravityMaintenanceDate: Date = .distantPast
 
-    private static let grokDesktopRescanInterval: TimeInterval = 3.0
+    private static let grokDesktopRescanInterval: TimeInterval = 2.0
     private static let antigravityRescanInterval: TimeInterval = 3.0
 
     // MARK: - Rollout tracking
@@ -605,10 +605,10 @@ final class SessionDiscoveryCoordinator {
     /// Re-scan `~/.codex/sessions/` for rollout files not yet tracked.
     /// Called periodically when Codex.app is running as a fallback when
     /// the app-server connection is unavailable.  Throttled to at most
-    /// once per 10 seconds.
+    /// once per 3 seconds (rollout discovery caches unchanged files by mtime/size).
     func rediscoverCodexAppSessionsIfNeeded() {
         let now = Date.now
-        guard now.timeIntervalSince(lastCodexAppRescanDate) >= 10 else { return }
+        guard now.timeIntervalSince(lastCodexAppRescanDate) >= 3 else { return }
         lastCodexAppRescanDate = now
 
         let discovery = codexRolloutDiscovery

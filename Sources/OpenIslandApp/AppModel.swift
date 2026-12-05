@@ -37,7 +37,7 @@ final class AppModel {
     private static let liveSessionStalenessWindow: TimeInterval = 15 * 60
     private static let jumpOverlayDismissLeadTime: Duration = .milliseconds(20)
     private static let agentsGridObservedSequenceLimit = 512
-    static let hoverOpenDelay: TimeInterval = 0.15
+    static let hoverOpenDelay: TimeInterval = 0.09
 
     struct AcceptanceStep: Identifiable {
         let id: String
@@ -835,6 +835,7 @@ final class AppModel {
             }
         }
         monitoring.onCodexAppMaintenanceTick = { [weak self] in
+            self?.codexAppServer.ensureConnected()
             self?.discovery.maintainCodexAppSessionsIfNeeded()
         }
         monitoring.onGrokAppMaintenanceTick = { [weak self] in
@@ -2129,10 +2130,11 @@ final class AppModel {
         lastObservedClosedMode = currentClosedMode
         playStartSoundIfNeeded(from: previousClosedMode, to: currentClosedMode)
 
-        let signature = state.sessions
-            .map { "\($0.id)|\($0.phase.rawValue)|\($0.isProcessAlive)|\($0.isSessionEnded)" }
+        let sessionSignatures = state.sessions
+            .map { "\($0.id)|\($0.phase.rawValue)|\($0.isProcessAlive)|\($0.isSessionEnded)|\($0.currentToolName ?? "")" }
             .sorted()
             .joined(separator: "\n")
+        let signature = "\(currentClosedMode)|\(surfacedSessions.count)|\(islandClosedLabel() ?? "")\n\(sessionSignatures)"
         guard signature != renderedPhaseSignature else { return }
         renderedPhaseSignature = signature
         closedIslandRevealTask?.cancel()

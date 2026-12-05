@@ -2,6 +2,10 @@ import Testing
 @testable import OpenIslandApp
 import OpenIslandCore
 
+private final class ProbeScriptCounter: @unchecked Sendable {
+    var count = 0
+}
+
 @Suite(.serialized)
 struct ForegroundTerminalSessionProbeTests {
     @Test
@@ -79,5 +83,28 @@ struct ForegroundTerminalSessionProbeTests {
         )
 
         #expect(!matches)
+    }
+
+    @Test
+    func skipsAppleScriptWhenDesktopSessionLacksTerminalIdentifier() async {
+        let scriptCalls = ProbeScriptCounter()
+        let probe = ForegroundTerminalSessionProbe(
+            frontmostBundleIdentifierProvider: { "com.mitchellh.ghostty" },
+            appleScriptRunner: { _ in
+                scriptCalls.count += 1
+                return "ghostty-frontmost"
+            }
+        )
+
+        let matches = await probe.matches(
+            jumpTarget: JumpTarget(
+                terminalApp: "Codex.app",
+                workspaceName: "open-island",
+                paneTitle: "Codex"
+            )
+        )
+
+        #expect(!matches)
+        #expect(scriptCalls.count == 0)
     }
 }

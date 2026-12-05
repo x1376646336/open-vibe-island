@@ -17,6 +17,11 @@ final class CodexAppServerCoordinator {
     @ObservationIgnored
     private var connectTask: Task<Void, Never>?
 
+    @ObservationIgnored
+    private var lastConnectAttemptAt: Date = .distantPast
+
+    private static let reconnectCooldown: TimeInterval = 3.0
+
     /// Callback to emit AgentEvents into AppModel.
     @ObservationIgnored
     var onEvent: ((AgentEvent) -> Void)?
@@ -45,6 +50,11 @@ final class CodexAppServerCoordinator {
     /// already connected or a connection attempt is in progress.
     func ensureConnected() {
         guard !isConnected, connectTask == nil else { return }
+        let now = Date.now
+        guard now.timeIntervalSince(lastConnectAttemptAt) >= Self.reconnectCooldown else {
+            return
+        }
+        lastConnectAttemptAt = now
 
         // Resolve the Codex.app bundle location dynamically — users may
         // have installed Codex outside `/Applications` (e.g. ~/Applications).
@@ -65,6 +75,11 @@ final class CodexAppServerCoordinator {
                 newClient.onNotification = { [weak self] notification in
                     Task { @MainActor [weak self] in
                         self?.handleNotification(notification)
+                    }
+                }
+                newClient.onDisconnect = { [weak self] in
+                    Task { @MainActor [weak self] in
+                        self?.handleClientDisconnected()
                     }
                 }
                 try await newClient.start()
@@ -91,6 +106,15 @@ final class CodexAppServerCoordinator {
         client?.stop()
         client = nil
         isConnected = false
+        lastConnectAttemptAt = .distantPast
+    }
+
+    private func handleClientDisconnected() {
+        guard client != nil || isConnected else { return }
+        client?.stop()
+        client = nil
+        isConnected = false
+        onStatusMessage?("Codex app-server disconnected; retrying automatically.")
     }
 
     // MARK: - Thread sync

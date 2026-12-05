@@ -31,9 +31,91 @@ public struct AntigravityConversationDiscovery: Sendable {
             .appendingPathComponent("brain", isDirectory: true)
     }
 
+    private final class TranscriptCache: @unchecked Sendable {
+        private struct Entry {
+            var modificationDate: Date?
+            var fileSize: Int?
+            var snapshot: AntigravityTranscriptReader.TurnSnapshot?
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+
+        func snapshot(
+            for url: URL,
+            modificationDate: Date?,
+            fileSize: Int?
+        ) -> AntigravityTranscriptReader.TurnSnapshot? {
+            let path = url.path
+            let cached: (hit: Bool, snapshot: AntigravityTranscriptReader.TurnSnapshot?) = lock.withLock {
+                if let entry = entries[path],
+                   entry.modificationDate == modificationDate,
+                   entry.fileSize == fileSize {
+                    return (true, entry.snapshot)
+                }
+                return (false, nil)
+            }
+            if cached.hit {
+                return cached.snapshot
+            }
+
+            let parsed = AntigravityTranscriptReader.turnSnapshot(at: path)
+            lock.withLock {
+                if entries.count > 128 {
+                    entries.removeAll(keepingCapacity: true)
+                }
+                entries[path] = Entry(
+                    modificationDate: modificationDate,
+                    fileSize: fileSize,
+                    snapshot: parsed
+                )
+            }
+            return parsed
+        }
+    }
+
+    private final class SharedTimestampParser: @unchecked Sendable {
+        static let shared = SharedTimestampParser()
+
+        private let lock = NSLock()
+        private let fractional: ISO8601DateFormatter
+        private let plain: ISO8601DateFormatter
+
+        private init() {
+            let frac = ISO8601DateFormatter()
+            frac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            self.fractional = frac
+
+            let simple = ISO8601DateFormatter()
+            simple.formatOptions = [.withInternetDateTime]
+            self.plain = simple
+        }
+
+        func parse(_ normalized: String) -> Date? {
+            lock.lock()
+            defer { lock.unlock() }
+
+            if let date = fractional.date(from: normalized) {
+                return date
+            }
+            if let date = plain.date(from: normalized) {
+                return date
+            }
+            guard let dot = normalized.firstIndex(of: ".") else {
+                return nil
+            }
+            let suffix = normalized[dot...]
+            guard let zoneIndex = suffix.firstIndex(where: { $0 == "+" || $0 == "-" || $0 == "Z" }) else {
+                return plain.date(from: String(normalized[..<dot]))
+            }
+            return plain.date(from: String(normalized[..<dot]) + String(normalized[zoneIndex...]))
+        }
+    }
+
     public let databaseURL: URL
     public let conversationsDirectory: URL
     public let brainDirectory: URL
+    private let transcriptCache = TranscriptCache()
 
     public init(
         databaseURL: URL = AntigravityConversationDiscovery.defaultDatabaseURL,
@@ -62,6 +144,9 @@ public struct AntigravityConversationDiscovery: Sendable {
                 return nil
             }
             let transcript = transcriptDetails(for: row.conversationID)
+            if transcript?.snapshot.isSubagentTranscript == true {
+                return nil
+            }
             return Self.session(
                 from: row,
                 updatedAt: updatedAt,
@@ -97,27 +182,7 @@ public struct AntigravityConversationDiscovery: Sendable {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let normalized = trimmed.replacingOccurrences(of: " ", with: "T")
-
-        let fractional = ISO8601DateFormatter()
-        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = fractional.date(from: normalized) {
-            return date
-        }
-
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: normalized) {
-            return date
-        }
-
-        guard let dot = normalized.firstIndex(of: ".") else {
-            return nil
-        }
-        let suffix = normalized[dot...]
-        guard let zoneIndex = suffix.firstIndex(where: { $0 == "+" || $0 == "-" || $0 == "Z" }) else {
-            return plain.date(from: String(normalized[..<dot]))
-        }
-        return plain.date(from: String(normalized[..<dot]) + String(normalized[zoneIndex...]))
+        return SharedTimestampParser.shared.parse(normalized)
     }
 
     private struct SummaryRow {
@@ -219,8 +284,12 @@ public struct AntigravityConversationDiscovery: Sendable {
             .appendingPathComponent(".system_generated", isDirectory: true)
             .appendingPathComponent("logs", isDirectory: true)
             .appendingPathComponent("transcript.jsonl")
-        guard FileManager.default.fileExists(atPath: url.path),
-              let snapshot = AntigravityTranscriptReader.turnSnapshot(at: url.path) else {
+        guard let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]),
+              let snapshot = transcriptCache.snapshot(
+                  for: url,
+                  modificationDate: values.contentModificationDate,
+                  fileSize: values.fileSize
+              ) else {
             return nil
         }
         return (url.path, snapshot)

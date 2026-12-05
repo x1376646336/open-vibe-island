@@ -76,30 +76,40 @@ struct ForegroundTerminalSessionProbe {
 
         switch frontmostBundleIdentifier {
         case "com.mitchellh.ghostty":
-            guard let focusedTerminalID = await ghosttyFocusedTerminalID(),
-                  let sessionTerminalID = nonEmptyValue(jumpTarget.terminalSessionID) else {
+            guard let sessionTerminalID = nonEmptyValue(jumpTarget.terminalSessionID) else {
+                return false
+            }
+            guard let focusedTerminalID = await ghosttyFocusedTerminalID() else {
                 return false
             }
             return focusedTerminalID == sessionTerminalID
 
         case "com.apple.Terminal":
-            guard let focusedTTY = normalizedTTY(await terminalFocusedTTY()),
-                  let sessionTTY = normalizedTTY(jumpTarget.terminalTTY) else {
+            guard let sessionTTY = normalizedTTY(jumpTarget.terminalTTY) else {
+                return false
+            }
+            guard let focusedTTY = normalizedTTY(await terminalFocusedTTY()) else {
                 return false
             }
             return focusedTTY == sessionTTY
 
         case "com.googlecode.iterm2":
+            let sessionTerminalID = nonEmptyValue(jumpTarget.terminalSessionID)
+            let sessionTTY = normalizedTTY(jumpTarget.terminalTTY)
+            guard sessionTerminalID != nil || sessionTTY != nil else {
+                return false
+            }
+
             let focusedSession = await itermFocusedSession()
 
             if let focusedSessionID = focusedSession?.sessionID,
-               let sessionTerminalID = nonEmptyValue(jumpTarget.terminalSessionID),
+               let sessionTerminalID,
                focusedSessionID == sessionTerminalID {
                 return true
             }
 
             if let focusedTTY = normalizedTTY(focusedSession?.tty),
-               let sessionTTY = normalizedTTY(jumpTarget.terminalTTY),
+               let sessionTTY,
                focusedTTY == sessionTTY {
                 return true
             }

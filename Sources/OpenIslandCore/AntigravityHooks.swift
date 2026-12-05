@@ -254,19 +254,22 @@ public enum AntigravityTranscriptReader {
         public var latestReplyAt: Date?
         public var lastUserInputAt: Date?
         public var lastTurnStartAt: Date?
+        public var isSubagentTranscript: Bool
 
         public init(
             isTurnComplete: Bool,
             latestReply: String? = nil,
             latestReplyAt: Date? = nil,
             lastUserInputAt: Date? = nil,
-            lastTurnStartAt: Date? = nil
+            lastTurnStartAt: Date? = nil,
+            isSubagentTranscript: Bool = false
         ) {
             self.isTurnComplete = isTurnComplete
             self.latestReply = latestReply
             self.latestReplyAt = latestReplyAt
             self.lastUserInputAt = lastUserInputAt
             self.lastTurnStartAt = lastTurnStartAt
+            self.isSubagentTranscript = isSubagentTranscript
         }
     }
 
@@ -353,12 +356,27 @@ public enum AntigravityTranscriptReader {
             return nil
         }
 
+        let isSubagentTranscript: Bool = {
+            guard lastUserInputAt == nil,
+                  let firstLine = tail.lines.first,
+                  let data = firstLine.data(using: .utf8),
+                  let firstEntry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  (firstEntry["step_index"] as? Int) == 0,
+                  (firstEntry["source"] as? String) == "SYSTEM",
+                  (firstEntry["type"] as? String) == "SYSTEM_MESSAGE",
+                  let content = firstEntry["content"] as? String else {
+                return false
+            }
+            return content.contains("sender=") && !content.contains("sender=system")
+        }()
+
         return TurnSnapshot(
             isTurnComplete: isTurnComplete,
             latestReply: latestReply,
             latestReplyAt: latestReplyAt,
             lastUserInputAt: lastUserInputAt,
-            lastTurnStartAt: lastTurnStartAt
+            lastTurnStartAt: lastTurnStartAt,
+            isSubagentTranscript: isSubagentTranscript
         )
     }
 
