@@ -59,10 +59,6 @@ extension AgentSession {
         guard presence != .inactive else { return height }
         if spotlightPromptLineText != nil { height += 17 }
         if spotlightActivityLineText != nil { height += 20 }
-        if let subagents = claudeMetadata?.activeSubagents, !subagents.isEmpty {
-            height += 18
-            height += CGFloat(subagents.count) * 18  // each subagent row (spacing 4 + text 14)
-        }
         if let tasks = claudeMetadata?.activeTasks, !tasks.isEmpty {
             height += 17
             height += CGFloat(tasks.count) * 16  // each task row (spacing 3 + text 13)
@@ -622,6 +618,7 @@ struct IslandPanelView: View {
             if isNotificationMode, let session = model.activeIslandCardSession {
                 IslandSessionRow(
                     session: session,
+                    childSubagents: model.childSubagentSessions(for: session.id),
                     referenceDate: referenceDate,
                     stateIndicator: model.islandSessionStateIndicator,
                     completedStaleThreshold: model.completedStaleThreshold.seconds,
@@ -664,6 +661,7 @@ struct IslandPanelView: View {
                         ForEach(section.sessions) { session in
                             IslandSessionRow(
                                 session: session,
+                                childSubagents: model.childSubagentSessions(for: session.id),
                                 referenceDate: referenceDate,
                                 stateIndicator: model.islandSessionStateIndicator,
                                 completedStaleThreshold: model.completedStaleThreshold.seconds,
@@ -714,6 +712,7 @@ struct IslandPanelView: View {
                 ForEach(section.sessions) { session in
                     IslandSessionRow(
                         session: session,
+                        childSubagents: model.childSubagentSessions(for: session.id),
                         referenceDate: referenceDate,
                         stateIndicator: model.islandSessionStateIndicator,
                         completedStaleThreshold: model.completedStaleThreshold.seconds,
@@ -1274,6 +1273,7 @@ private enum IslandSessionRowPresentation {
 
 private struct IslandSessionRow: View {
     let session: AgentSession
+    var childSubagents: [AgentSession] = []
     let referenceDate: Date
     var stateIndicator: IslandSessionStateIndicator = .animatedDot
     var completedStaleThreshold: TimeInterval = AgentSession.staleCompletedDisplayThreshold
@@ -1291,7 +1291,21 @@ private struct IslandSessionRow: View {
 
     @State private var isHighlighted = false
     @State private var detailOverride: Bool?
+    @State private var isSubagentsExpanded = false
     @State private var replyText: String = ""
+
+    private var claudeSubagents: [ClaudeSubagentInfo] {
+        session.claudeMetadata?.activeSubagents ?? []
+    }
+
+    private var totalSubagentCount: Int {
+        claudeSubagents.count + childSubagents.count
+    }
+
+    private var hasRunningSubagent: Bool {
+        claudeSubagents.contains(where: { $0.summary == nil })
+            || childSubagents.contains(where: { $0.phase == .running || $0.phase.requiresAttention })
+    }
 
     var body: some View {
         rowBody(referenceDate: referenceDate)
@@ -1321,6 +1335,10 @@ private struct IslandSessionRow: View {
                         .padding(.bottom, 13)
                 }
             }
+
+            if isSubagentsExpanded && totalSubagentCount > 0 {
+                expandedSubagentsSection
+            }
         }
         .background(rowFillColor(for: presence))
         .overlay(alignment: .top) {
@@ -1349,6 +1367,7 @@ private struct IslandSessionRow: View {
         .onChange(of: isInteractive) { _, interactive in
             if !interactive {
                 detailOverride = nil
+                isSubagentsExpanded = false
             }
         }
     }
@@ -1380,6 +1399,9 @@ private struct IslandSessionRow: View {
             Spacer(minLength: 10)
 
             HStack(spacing: 6) {
+                if totalSubagentCount > 0 {
+                    subagentCountBadge
+                }
                 agentBadge
                 if session.isRemote {
                     sideBadge("SSH")
@@ -1416,54 +1438,6 @@ private struct IslandSessionRow: View {
                 .padding(.bottom, 10)
         }
 
-        if let subagents = session.claudeMetadata?.activeSubagents,
-           !subagents.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.system(size: 9, weight: .medium))
-                    Text(lang.t("subagents.title", subagents.count))
-                        .font(.system(size: 10.5, weight: .medium))
-                }
-                .foregroundStyle(.cyan.opacity(0.8))
-
-                ForEach(subagents, id: \.agentID) { sub in
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(sub.summary != nil
-                                ? IslandDesignPalette.Status.completed
-                                : IslandDesignPalette.Status.running)
-                            .frame(width: 6, height: 6)
-                        Text(sub.agentType ?? sub.agentID)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.8))
-                            .lineLimit(1)
-                        if let desc = sub.taskDescription {
-                            Text("(\(desc))")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(.white.opacity(0.5))
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if sub.summary != nil {
-                            Text(lang.t("subagents.completed"))
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.4))
-                        } else if let started = sub.startedAt {
-                            TimelineView(.periodic(from: .now, by: 1)) { timeline in
-                                Text(subagentElapsed(since: started, at: timeline.date))
-                                    .font(.system(size: 10, weight: .medium))
-                                    .foregroundStyle(.white.opacity(0.4))
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(.leading, detailLeadingInset)
-            .padding(.trailing, sideInset)
-            .padding(.bottom, 10)
-        }
-
         if let tasks = session.claudeMetadata?.activeTasks,
            !tasks.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
@@ -1487,6 +1461,106 @@ private struct IslandSessionRow: View {
             .padding(.trailing, sideInset)
             .padding(.bottom, 10)
         }
+    }
+
+    private var subagentCountBadge: some View {
+        let accent: Color = hasRunningSubagent ? .cyan : V6Palette.paper
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                isSubagentsExpanded.toggle()
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 8.5, weight: .semibold))
+                Text("\(totalSubagentCount)")
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                Image(systemName: isSubagentsExpanded ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 7.5, weight: .semibold))
+            }
+            .foregroundStyle(accent.opacity(hasRunningSubagent ? 0.92 : 0.62))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(accent.opacity(hasRunningSubagent ? 0.14 : 0.08), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(accent.opacity(hasRunningSubagent ? 0.34 : 0.16), lineWidth: 0.75)
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(lang.t("subagents.title", totalSubagentCount))
+    }
+
+    private var expandedSubagentsSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 9, weight: .medium))
+                Text(lang.t("subagents.title", totalSubagentCount))
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(.cyan.opacity(0.8))
+
+            ForEach(claudeSubagents, id: \.agentID) { sub in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(sub.summary != nil
+                            ? IslandDesignPalette.Status.completed
+                            : IslandDesignPalette.Status.running)
+                        .frame(width: 6, height: 6)
+                    Text(sub.agentType ?? sub.agentID)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .lineLimit(1)
+                    if let desc = sub.taskDescription {
+                        Text("(\(desc))")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    if sub.summary != nil {
+                        Text(lang.t("subagents.completed"))
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.4))
+                    } else if let started = sub.startedAt {
+                        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                            Text(subagentElapsed(since: started, at: timeline.date))
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.4))
+                        }
+                    }
+                }
+            }
+
+            ForEach(childSubagents) { sub in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(IslandDesignPalette.Status.tint(for: sub.phase))
+                        .frame(width: 6, height: 6)
+                    Text(sub.spotlightPrimaryText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(.white.opacity(sub.phase == .completed ? 0.62 : 0.85))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    Text(sub.phase == .completed ? lang.t("subagents.completed") : sub.spotlightAgeBadge)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.4))
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(.white.opacity(0.06), lineWidth: 0.75)
+        )
+        .padding(.leading, detailLeadingInset)
+        .padding(.trailing, sideInset)
+        .padding(.bottom, 10)
     }
 
     private var agentBadge: some View {

@@ -291,4 +291,61 @@ struct NotificationQueueTests {
         #expect(quietModel.notchStatus == .closed)
         #expect(frontmost.events.isEmpty)
     }
+
+    @Test
+    func subagentCompletionIsSilentAndGroupedUnderParentSession() async {
+        let played = SoundEventsBox()
+        let model = AppModel(
+            isNotificationSessionAlreadyFrontmost: { _ in false },
+            notificationSoundPlayer: { event, isMuted in
+                if !isMuted { played.append(event) }
+            }
+        )
+        model.suppressFrontmostNotifications = false
+
+        var parent = AgentSession(
+            id: "ag-parent",
+            title: "Antigravity · hexshell",
+            tool: .antigravity,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Thinking",
+            updatedAt: Date(timeIntervalSince1970: 1_000)
+        )
+        parent.isProcessAlive = true
+
+        var child = AgentSession(
+            id: "ag-child-1",
+            title: "Antigravity · hexshell",
+            tool: .antigravity,
+            origin: .live,
+            attachmentState: .attached,
+            phase: .running,
+            summary: "Generating mockup",
+            updatedAt: Date(timeIntervalSince1970: 1_010),
+            antigravityMetadata: AntigravitySessionMetadata(parentConversationID: "ag-parent")
+        )
+        child.isProcessAlive = true
+
+        model.state = SessionState(sessions: [parent, child])
+
+        #expect(model.surfacedSessions.map(\.id) == ["ag-parent"])
+        #expect(model.childSubagentSessions(for: "ag-parent").map(\.id) == ["ag-child-1"])
+
+        // Subagent completion must stay silent (no card, no sound).
+        model.applyTrackedEvent(completionEvent(sessionID: "ag-child-1", summary: "Mockup done", at: Date(timeIntervalSince1970: 1_020)))
+        await model.finishPendingNotificationWork()
+        #expect(model.notchStatus == .closed)
+        #expect(played.events.isEmpty)
+        #expect(model.childSubagentSessions(for: "ag-parent").first?.phase == .completed)
+
+        // Parent completion still notifies and plays sound.
+        model.applyTrackedEvent(completionEvent(sessionID: "ag-parent", summary: "All done", at: Date(timeIntervalSince1970: 1_030)))
+        await model.finishPendingNotificationWork()
+        #expect(model.notchStatus == .opened)
+        #expect(model.notchOpenReason == .notification)
+        #expect(model.islandSurface.sessionID == "ag-parent")
+        #expect(played.events == [.completed])
+    }
 }

@@ -207,6 +207,7 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
     public var currentTool: String?
     public var currentToolInputPreview: String?
     public var lastTurnStartedAt: Date?
+    public var parentConversationID: String?
 
     public init(
         transcriptPath: String? = nil,
@@ -218,7 +219,8 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
         lastAssistantMessageBody: String? = nil,
         currentTool: String? = nil,
         currentToolInputPreview: String? = nil,
-        lastTurnStartedAt: Date? = nil
+        lastTurnStartedAt: Date? = nil,
+        parentConversationID: String? = nil
     ) {
         self.transcriptPath = transcriptPath
         self.artifactDirectoryPath = artifactDirectoryPath
@@ -230,6 +232,7 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
         self.currentTool = currentTool
         self.currentToolInputPreview = currentToolInputPreview
         self.lastTurnStartedAt = lastTurnStartedAt
+        self.parentConversationID = parentConversationID
     }
 
     public var isEmpty: Bool {
@@ -243,6 +246,7 @@ public struct AntigravitySessionMetadata: Equatable, Codable, Sendable {
             && currentTool == nil
             && currentToolInputPreview == nil
             && lastTurnStartedAt == nil
+            && parentConversationID == nil
     }
 }
 
@@ -254,6 +258,7 @@ public enum AntigravityTranscriptReader {
         public var latestReplyAt: Date?
         public var lastUserInputAt: Date?
         public var lastTurnStartAt: Date?
+        public var parentConversationID: String?
         public var isSubagentTranscript: Bool
 
         public init(
@@ -262,6 +267,7 @@ public enum AntigravityTranscriptReader {
             latestReplyAt: Date? = nil,
             lastUserInputAt: Date? = nil,
             lastTurnStartAt: Date? = nil,
+            parentConversationID: String? = nil,
             isSubagentTranscript: Bool = false
         ) {
             self.isTurnComplete = isTurnComplete
@@ -269,7 +275,8 @@ public enum AntigravityTranscriptReader {
             self.latestReplyAt = latestReplyAt
             self.lastUserInputAt = lastUserInputAt
             self.lastTurnStartAt = lastTurnStartAt
-            self.isSubagentTranscript = isSubagentTranscript
+            self.parentConversationID = parentConversationID
+            self.isSubagentTranscript = isSubagentTranscript || (parentConversationID != nil)
         }
     }
 
@@ -356,18 +363,12 @@ public enum AntigravityTranscriptReader {
             return nil
         }
 
-        let isSubagentTranscript: Bool = {
+        let parentConversationID: String? = {
             guard lastUserInputAt == nil,
-                  let firstLine = tail.lines.first,
-                  let data = firstLine.data(using: .utf8),
-                  let firstEntry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  (firstEntry["step_index"] as? Int) == 0,
-                  (firstEntry["source"] as? String) == "SYSTEM",
-                  (firstEntry["type"] as? String) == "SYSTEM_MESSAGE",
-                  let content = firstEntry["content"] as? String else {
-                return false
+                  let firstLine = tail.lines.first else {
+                return nil
             }
-            return content.contains("sender=") && !content.contains("sender=system")
+            return Self.extractSubagentParentID(fromFirstLine: firstLine)
         }()
 
         return TurnSnapshot(
@@ -376,8 +377,34 @@ public enum AntigravityTranscriptReader {
             latestReplyAt: latestReplyAt,
             lastUserInputAt: lastUserInputAt,
             lastTurnStartAt: lastTurnStartAt,
-            isSubagentTranscript: isSubagentTranscript
+            parentConversationID: parentConversationID,
+            isSubagentTranscript: parentConversationID != nil
         )
+    }
+
+    public static func parentConversationID(at path: String) -> String? {
+        turnSnapshot(at: path)?.parentConversationID
+    }
+
+    private static func extractSubagentParentID(fromFirstLine firstLine: String) -> String? {
+        guard let data = firstLine.data(using: .utf8),
+              let firstEntry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (firstEntry["step_index"] as? Int) == 0,
+              (firstEntry["source"] as? String) == "SYSTEM",
+              (firstEntry["type"] as? String) == "SYSTEM_MESSAGE",
+              let content = firstEntry["content"] as? String,
+              let senderRange = content.range(of: "sender=") else {
+            return nil
+        }
+
+        let remainder = content[senderRange.upperBound...]
+        let token = remainder
+            .prefix(while: { !$0.isWhitespace && $0 != "]" && $0 != "," && $0 != ";" })
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, token.lowercased() != "system" else {
+            return nil
+        }
+        return token
     }
 
     private static func readTailLines(at path: String) -> (lines: [String], offset: UInt64)? {
@@ -564,6 +591,9 @@ public extension AntigravityHookPayload {
     func defaultAntigravityMetadata(assistantReply: String? = nil) -> AntigravitySessionMetadata {
         let replyTrimmed = assistantReply?.trimmingCharacters(in: .whitespacesAndNewlines)
         let nonEmptyReply = (replyTrimmed?.isEmpty == false) ? replyTrimmed : nil
+        let parentID: String? = userPromptPreview == nil
+            ? transcriptPath.flatMap { AntigravityTranscriptReader.parentConversationID(at: $0) }
+            : nil
 
         return AntigravitySessionMetadata(
             transcriptPath: transcriptPath,
@@ -574,7 +604,8 @@ public extension AntigravityHookPayload {
             lastAssistantMessage: clipped(nonEmptyReply),
             lastAssistantMessageBody: preserveNewlinesFromStart(nonEmptyReply, limit: 20_000),
             currentTool: hookEventName == .preToolUse ? toolCall?.name : nil,
-            currentToolInputPreview: hookEventName == .preToolUse ? toolInputPreview : nil
+            currentToolInputPreview: hookEventName == .preToolUse ? toolInputPreview : nil,
+            parentConversationID: parentID
         )
     }
 

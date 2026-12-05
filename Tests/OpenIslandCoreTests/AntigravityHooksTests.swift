@@ -186,12 +186,14 @@ struct AntigravityHooksTests {
 
         let subagent = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
         #expect(subagent.isSubagentTranscript)
+        #expect(subagent.parentConversationID == "16b82c1d-2b4a-4614-8a26-3dfa08475ccf")
 
         lines.append(#"{"step_index":2,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-04T08:51:55Z","content":"为什么有两个状态"}"#)
         try lines.joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let userTakenOver = try #require(AntigravityTranscriptReader.turnSnapshot(at: transcriptURL.path))
         #expect(!userTakenOver.isSubagentTranscript)
+        #expect(userTakenOver.parentConversationID == nil)
     }
 
     // MARK: - Runtime Context

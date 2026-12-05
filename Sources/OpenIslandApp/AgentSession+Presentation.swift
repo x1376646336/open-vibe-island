@@ -29,7 +29,18 @@ extension AgentSession {
         if let path = claudeMetadata?.transcriptPath, path.contains("/subagents/") {
             return true
         }
+        if let parentID = antigravityMetadata?.parentConversationID, !parentID.isEmpty {
+            return true
+        }
         return false
+    }
+
+    /// Parent session ID when this session was spawned as a child subagent.
+    var parentSubagentSessionID: String? {
+        if let parentID = antigravityMetadata?.parentConversationID, !parentID.isEmpty {
+            return parentID
+        }
+        return nil
     }
 
     var islandActivityDate: Date {

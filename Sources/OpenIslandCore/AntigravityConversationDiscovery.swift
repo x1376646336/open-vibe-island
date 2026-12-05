@@ -144,9 +144,6 @@ public struct AntigravityConversationDiscovery: Sendable {
                 return nil
             }
             let transcript = transcriptDetails(for: row.conversationID)
-            if transcript?.snapshot.isSubagentTranscript == true {
-                return nil
-            }
             return Self.session(
                 from: row,
                 updatedAt: updatedAt,
@@ -375,7 +372,8 @@ public struct AntigravityConversationDiscovery: Sendable {
             transcriptPath: transcriptPath,
             lastAssistantMessage: AntigravityTranscriptReader.collapsedPreview(completedReply),
             lastAssistantMessageBody: completedReply,
-            lastTurnStartedAt: lastTurnStartedAt
+            lastTurnStartedAt: lastTurnStartedAt,
+            parentConversationID: transcriptSnapshot?.parentConversationID
         )
         if !metadata.isEmpty {
             session.antigravityMetadata = metadata

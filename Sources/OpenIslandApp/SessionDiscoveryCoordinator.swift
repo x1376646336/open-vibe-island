@@ -404,17 +404,23 @@ final class SessionDiscoveryCoordinator {
             ? (discovered.lastAssistantMessageBody ?? existing.lastAssistantMessageBody)
             : existing.lastAssistantMessageBody
 
+        let mergedUserPrompt = existing.lastUserPrompt ?? discovered.lastUserPrompt
+        let mergedParentID: String? = mergedUserPrompt != nil
+            ? nil
+            : (discovered.parentConversationID ?? existing.parentConversationID)
+
         let merged = AntigravitySessionMetadata(
             transcriptPath: existing.transcriptPath ?? discovered.transcriptPath,
             artifactDirectoryPath: existing.artifactDirectoryPath ?? discovered.artifactDirectoryPath,
             modelName: existing.modelName ?? discovered.modelName,
             initialUserPrompt: existing.initialUserPrompt ?? discovered.initialUserPrompt ?? discovered.lastUserPrompt,
-            lastUserPrompt: existing.lastUserPrompt ?? discovered.lastUserPrompt,
+            lastUserPrompt: mergedUserPrompt,
             lastAssistantMessage: replyMessage,
             lastAssistantMessageBody: replyBody,
             currentTool: isCompleted ? nil : (existing.currentTool ?? discovered.currentTool),
             currentToolInputPreview: isCompleted ? nil : (existing.currentToolInputPreview ?? discovered.currentToolInputPreview),
-            lastTurnStartedAt: [existing.lastTurnStartedAt, discovered.lastTurnStartedAt].compactMap { $0 }.max()
+            lastTurnStartedAt: [existing.lastTurnStartedAt, discovered.lastTurnStartedAt].compactMap { $0 }.max(),
+            parentConversationID: mergedParentID
         )
         return merged.isEmpty ? nil : merged
     }
@@ -765,6 +771,9 @@ final class SessionDiscoveryCoordinator {
         // Emit `.sessionCompleted` before merging when a live tracked Antigravity session
         // settles via transcript discovery so notifications still fire if `Stop` did not arrive first.
         for discovered in discoveredSessions where discovered.phase == .completed {
+            guard discovered.antigravityMetadata?.parentConversationID == nil else {
+                continue
+            }
             guard let existing = existingByID[discovered.id],
                   existing.phase != .completed else {
                 continue

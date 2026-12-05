@@ -855,6 +855,24 @@ final class AppModel {
         state.sessions
     }
 
+    /// Visible child subagent sessions spawned by `parentSessionID`, ordered
+    /// with active/running subagents first, then most recently updated.
+    func childSubagentSessions(for parentSessionID: String) -> [AgentSession] {
+        state.sessions
+            .filter { session in
+                session.parentSubagentSessionID == parentSessionID && session.isVisibleInIsland
+            }
+            .sorted { lhs, rhs in
+                if (lhs.phase == .running) != (rhs.phase == .running) {
+                    return lhs.phase == .running
+                }
+                if lhs.phase.requiresAttention != rhs.phase.requiresAttention {
+                    return lhs.phase.requiresAttention
+                }
+                return lhs.updatedAt > rhs.updatedAt
+            }
+    }
+
     var allSessions: [AgentSession] {
         state.sessions
     }
@@ -1803,6 +1821,9 @@ final class AppModel {
                 suppressWhenFrontmost: false
             )
         case let .sessionCompleted(payload):
+            if state.session(id: payload.sessionID)?.isSubagentSession == true {
+                return nil
+            }
             if state.session(id: payload.sessionID)?.phase.requiresAttention == true {
                 return nil
             }
