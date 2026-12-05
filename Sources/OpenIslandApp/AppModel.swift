@@ -641,6 +641,14 @@ final class AppModel {
         set { updateAppearancePreferences(for: activeAppearanceProfile) { $0.closedIndicatorStyle = newValue } }
     }
 
+    var islandClosedWidthOffset: CGFloat {
+        CGFloat(appearancePreferences(for: activeAppearanceProfile).closedWidthOffset)
+    }
+
+    var islandClosedHeightOffset: CGFloat {
+        CGFloat(appearancePreferences(for: activeAppearanceProfile).closedHeightOffset)
+    }
+
     @ObservationIgnored
     var openSettingsWindow: (() -> Void)?
 
@@ -675,6 +683,12 @@ final class AppModel {
             oldValue.completedStaleThreshold != newValue.completedStaleThreshold {
             _cachedSessionBuckets = nil
         }
+        if oldValue.closedWidthOffset != newValue.closedWidthOffset ||
+            oldValue.closedHeightOffset != newValue.closedHeightOffset {
+            overlayUI.refreshOverlayPlacement()
+            overlayUI.revealClosedIslandModelChange()
+            return
+        }
         refreshOverlayPlacementIfVisible()
     }
 
@@ -692,6 +706,8 @@ final class AppModel {
         defaults.set(preferences.completedStaleThreshold.rawValue, forKey: Self.appearanceDefaultsKey(profile, "completedStaleThreshold"))
         defaults.set(preferences.background.rawValue, forKey: Self.appearanceDefaultsKey(profile, "background"))
         defaults.set(preferences.closedIndicatorStyle.rawValue, forKey: Self.appearanceDefaultsKey(profile, "closedIndicator"))
+        defaults.set(preferences.closedWidthOffset, forKey: Self.appearanceDefaultsKey(profile, "closedWidthOffset"))
+        defaults.set(preferences.closedHeightOffset, forKey: Self.appearanceDefaultsKey(profile, "closedHeightOffset"))
     }
 
     // MARK: - Watch Notification
@@ -960,7 +976,13 @@ final class AppModel {
             background: IslandBackgroundStyle(
                 rawValue: defaults.string(forKey: appearanceDefaultsKey(profile, "background"))
                     ?? ""
-            ) ?? .graphite
+            ) ?? .graphite,
+            closedWidthOffset: IslandAppearancePreferences.clampedWidthOffset(
+                defaults.double(forKey: appearanceDefaultsKey(profile, "closedWidthOffset"))
+            ),
+            closedHeightOffset: IslandAppearancePreferences.clampedHeightOffset(
+                defaults.double(forKey: appearanceDefaultsKey(profile, "closedHeightOffset"))
+            )
         )
     }
 

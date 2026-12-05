@@ -503,16 +503,24 @@ final class OverlayPanelController {
     /// - On an external display the width is content-driven; we return a
     ///   generous fixed hit-area so hover / click detection works without
     ///   the controller having to introspect live session state.
+    nonisolated static func adjustedClosedHeight(
+        baseHeight: CGFloat,
+        heightOffset: CGFloat
+    ) -> CGFloat {
+        max(18, baseHeight + heightOffset)
+    }
+
     nonisolated static func closedPanelWidth(
         notchWidth: CGFloat,
         isNotchedDisplay: Bool,
-        notchStatus: NotchStatus
+        notchStatus: NotchStatus,
+        widthOffset: CGFloat = 0
     ) -> CGFloat {
         let popBonus: CGFloat = notchStatus == .popping ? 18 : 0
         if isNotchedDisplay {
-            return max(70, notchWidth + (V6ClosedPill.macbookWingWidth * 2))
+            return max(70, notchWidth + (V6ClosedPill.macbookWingWidth * 2) + widthOffset)
         }
-        return 360 + popBonus
+        return max(120, 360 + popBonus + widthOffset)
     }
 
     private func closedSurfaceRect(for model: AppModel) -> NSRect? {
@@ -521,9 +529,14 @@ final class OverlayPanelController {
         }
 
         let closedWidth = closedPanelWidth(for: model, on: screen)
+        let closedHeight = Self.adjustedClosedHeight(
+            baseHeight: screen.islandClosedHeight,
+            heightOffset: model.islandClosedHeightOffset
+        )
         return Self.closedSurfaceRect(
             notchRect: notchRect,
-            closedWidth: closedWidth
+            closedWidth: closedWidth,
+            closedHeight: closedHeight
         )
     }
 
@@ -552,9 +565,14 @@ final class OverlayPanelController {
 
         let panelWidth = openedPanelWidth(for: screen)
         let contentHeight = openedContentHeight(for: model)
+        let adjustedClosedNotchHeight = Self.adjustedClosedHeight(
+            baseHeight: screen.islandClosedHeight,
+            heightOffset: model.islandClosedHeightOffset
+        )
+        let topHeight = max(screen.notchSize.height, adjustedClosedNotchHeight)
         // Use at least the empty-state height so the window doesn't shrink
         // when sessions come and go while opened.
-        let height = screen.notchSize.height + max(contentHeight, Self.openedEmptyStateHeight) + Self.openedContentBottomPadding + insets.bottom
+        let height = topHeight + max(contentHeight, Self.openedEmptyStateHeight) + Self.openedContentBottomPadding + insets.bottom
 
         return CGSize(
             width: panelWidth + Self.openedContentWidthPadding + (insets.horizontal * 2),
@@ -576,7 +594,8 @@ final class OverlayPanelController {
         return Self.closedPanelWidth(
             notchWidth: notchWidth,
             isNotchedDisplay: isNotched,
-            notchStatus: model.notchStatus
+            notchStatus: model.notchStatus,
+            widthOffset: model.islandClosedWidthOffset
         )
     }
 

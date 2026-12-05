@@ -128,6 +128,7 @@ struct AppearanceSettingsPane: View {
             centerLabelSection
             backgroundSection
             closedIndicatorSection
+            geometryOffsetSection
         }
     }
 
@@ -162,7 +163,10 @@ struct AppearanceSettingsPane: View {
 
     private var previewStage: some View {
         let physicalNotchW: CGFloat = 180
-        let pillHeight: CGFloat = 32
+        let pillHeight: CGFloat = OverlayPanelController.adjustedClosedHeight(
+            baseHeight: 32,
+            heightOffset: CGFloat(editingPreferences.closedHeightOffset)
+        )
 
         return ZStack(alignment: .top) {
             TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -173,6 +177,8 @@ struct AppearanceSettingsPane: View {
                     rightSlot: previewRightContent,
                     layout: previewLayout,
                     physicalNotchWidth: physicalNotchW,
+                    height: pillHeight,
+                    widthOffset: CGFloat(editingPreferences.closedWidthOffset),
                     background: editingPreferences.background.color,
                     now: context.date
                 )
@@ -184,10 +190,10 @@ struct AppearanceSettingsPane: View {
                 // visibly flanking the camera cutout.
                 V6ClosedPillShape(cornerRadius: 10)
                     .fill(Color.black)
-                    .frame(width: physicalNotchW, height: pillHeight)
+                    .frame(width: physicalNotchW, height: 32)
             }
         }
-        .frame(height: pillHeight, alignment: .top)
+        .frame(height: max(32, pillHeight), alignment: .top)
         .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -388,6 +394,99 @@ struct AppearanceSettingsPane: View {
                     .frame(width: 44, height: 32)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var geometryOffsetSection: some View {
+        let widthOffset = editingPreferences.closedWidthOffset
+        let heightOffset = editingPreferences.closedHeightOffset
+        let hasOffsets = widthOffset != 0 || heightOffset != 0
+
+        sectionHeader(
+            title: lang.t("settings.appearance.geometry.title"),
+            note: lang.t("settings.appearance.geometry.note")
+        )
+
+        VStack(spacing: 12) {
+            geometrySliderRow(
+                title: lang.t("settings.appearance.geometry.widthOffset"),
+                value: widthOffset,
+                range: IslandAppearancePreferences.closedWidthOffsetRange,
+                step: 2
+            ) { next in
+                let snapped = IslandAppearancePreferences.clampedWidthOffset(next)
+                model.updateAppearancePreferences(for: editingProfile) { $0.closedWidthOffset = snapped }
+            }
+
+            Divider().overlay(Color.white.opacity(0.06))
+
+            geometrySliderRow(
+                title: lang.t("settings.appearance.geometry.heightOffset"),
+                value: heightOffset,
+                range: IslandAppearancePreferences.closedHeightOffsetRange,
+                step: 1
+            ) { next in
+                let snapped = IslandAppearancePreferences.clampedHeightOffset(next)
+                model.updateAppearancePreferences(for: editingProfile) { $0.closedHeightOffset = snapped }
+            }
+
+            HStack {
+                Text(lang.t("settings.appearance.geometry.hint"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.42))
+                Spacer()
+                Button(lang.t("settings.appearance.geometry.reset")) {
+                    model.updateAppearancePreferences(for: editingProfile) {
+                        $0.closedWidthOffset = 0
+                        $0.closedHeightOffset = 0
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(!hasOffsets)
+            }
+        }
+        .padding(14)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.white.opacity(0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private func geometrySliderRow(
+        title: String,
+        value: Double,
+        range: ClosedRange<Double>,
+        step: Double,
+        onChange: @escaping (Double) -> Void
+    ) -> some View {
+        let intVal = Int(value.rounded())
+        let formatted = intVal > 0 ? "+\(intVal) pt" : "\(intVal) pt"
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.white.opacity(0.86))
+                Spacer()
+                Text(formatted)
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(intVal == 0 ? Color.white.opacity(0.45) : V6Palette.paper)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.06)))
+            }
+            Slider(
+                value: Binding(get: { value }, set: onChange),
+                in: range,
+                step: step
+            )
+            .controlSize(.small)
         }
     }
 

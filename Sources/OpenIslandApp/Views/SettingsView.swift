@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import ApplicationServices
 import OpenIslandCore
 
 // MARK: - Settings tabs
@@ -631,6 +632,7 @@ struct SetupSettingsPane: View {
     @State private var confirmingUninstallOhMyPi = false
     @State private var confirmingUninstallHermes = false
     @State private var confirmingUninstallAntigravity = false
+    @State private var accessibilityTrusted = AXIsProcessTrusted()
     @State private var confirmingUninstallClaudeUsage = false
     @State private var newCustomHostedAppName = ""
 
@@ -981,18 +983,92 @@ struct SetupSettingsPane: View {
             }
 
             Section(lang.t("setup.section.permissions")) {
-                HStack(alignment: .top) {
-                    Label {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .center, spacing: 10) {
+                        Image(systemName: accessibilityTrusted ? "checkmark.shield.fill" : "lock.shield")
+                            .font(.title3)
+                            .foregroundStyle(accessibilityTrusted ? .green : .orange)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(lang.t("setup.permissionsTitle"))
+                            HStack(spacing: 6) {
+                                Text(lang.t("setup.permissionsTitle"))
+                                    .fontWeight(.medium)
+                                Text(
+                                    accessibilityTrusted
+                                        ? lang.t("setup.permissions.statusGranted")
+                                        : lang.t("setup.permissions.statusMissing")
+                                )
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(
+                                    Capsule()
+                                        .fill((accessibilityTrusted ? Color.green : Color.orange).opacity(0.16))
+                                )
+                                .foregroundStyle(accessibilityTrusted ? .green : .orange)
+                            }
                             Text(lang.t("setup.permissionsDesc"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                    } icon: {
-                        Image(systemName: "lock.shield")
+                        Spacer()
                     }
-                    Spacer()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrow.triangle.branch")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Text(lang.t("setup.permissions.comparisonTitle"))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.primary)
+                        }
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lang.t("setup.permissions.withoutLabel"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                Text(lang.t("setup.permissions.withoutDesc"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(lang.t("setup.permissions.withLabel"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.green)
+                                Text(lang.t("setup.permissions.withDesc"))
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(8)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color.green.opacity(0.08)))
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        if let url = AccessibilitySettingsGuide.privacyAccessibilityURL {
+                            Button(lang.t("setup.permissions.openSettings")) {
+                                NSWorkspace.shared.open(url)
+                            }
+                            .controlSize(.small)
+                        }
+                        Button(lang.t("setup.permissions.recheck")) {
+                            accessibilityTrusted = AXIsProcessTrusted()
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.vertical, 2)
+                .onAppear {
+                    accessibilityTrusted = AXIsProcessTrusted()
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    accessibilityTrusted = AXIsProcessTrusted()
                 }
             }
 

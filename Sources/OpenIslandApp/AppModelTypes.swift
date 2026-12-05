@@ -66,6 +66,9 @@ enum IslandClosedIndicatorStyle: String, CaseIterable, Identifiable, Sendable {
 }
 
 struct IslandAppearancePreferences: Equatable, Sendable {
+    static let closedWidthOffsetRange: ClosedRange<Double> = -24...24
+    static let closedHeightOffsetRange: ClosedRange<Double> = -8...12
+
     var closedIndicatorStyle: IslandClosedIndicatorStyle = .pixelOx
     var rightSlot: IslandRightSlot = .count
     var centerLabel: IslandCenterLabel = .agentAction
@@ -75,6 +78,16 @@ struct IslandAppearancePreferences: Equatable, Sendable {
     var sessionSort: IslandSessionSort = .attention
     var completedStaleThreshold: IslandCompletedStaleThreshold = .fiveMinutes
     var background: IslandBackgroundStyle = .graphite
+    var closedWidthOffset: Double = 0
+    var closedHeightOffset: Double = 0
+
+    static func clampedWidthOffset(_ raw: Double) -> Double {
+        min(max(raw.rounded(), closedWidthOffsetRange.lowerBound), closedWidthOffsetRange.upperBound)
+    }
+
+    static func clampedHeightOffset(_ raw: Double) -> Double {
+        min(max(raw.rounded(), closedHeightOffsetRange.lowerBound), closedHeightOffsetRange.upperBound)
+    }
 }
 
 /// Fill color of the island surface (closed pill and opened panel).

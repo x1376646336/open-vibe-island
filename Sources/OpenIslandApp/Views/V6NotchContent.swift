@@ -291,6 +291,9 @@ struct V6ClosedPill: View {
     /// Non-nil when quota threshold warning is active (>= configured % threshold).
     var usageAlertPercentage: Double? = nil
 
+    /// Per-display user fine-tuning width adjustment (pt).
+    var widthOffset: CGFloat = 0
+
     var body: some View {
         switch layout {
         case .external: externalBody
@@ -315,9 +318,10 @@ struct V6ClosedPill: View {
             let rightWidth = rightSlot.map { V6RightSlotView.intrinsicWidth(of: $0) } ?? 0
             let labelBlock = label == nil ? 0 : 6 + labelWidth
             let rightBlock = rightSlot == nil ? 0 : Self.innerGap + rightWidth
-            return max(minWidth, pad * 2 + glyphWidth + labelBlock + rightBlock)
+            let adjustedMinWidth = max(48, minWidth + widthOffset)
+            return max(adjustedMinWidth, pad * 2 + glyphWidth + labelBlock + rightBlock + widthOffset)
         case .macbook:
-            return max(Self.macbookMinimumWidth, (Self.macbookWingWidth * 2) + physicalNotchWidth)
+            return max(Self.macbookMinimumWidth, (Self.macbookWingWidth * 2) + physicalNotchWidth + widthOffset)
         }
     }
 
@@ -479,6 +483,8 @@ struct IslandPreviewPill: View {
     let rightSlot: IslandRightSlotContent?
     let layout: V6ClosedLayout
     let physicalNotchWidth: CGFloat
+    var height: CGFloat = 32
+    var widthOffset: CGFloat = 0
     var background: Color = V6Palette.ink
     let now: Date
 
@@ -489,8 +495,10 @@ struct IslandPreviewPill: View {
             label: label,
             rightSlot: rightSlot,
             layout: layout,
+            height: height,
             physicalNotchWidth: physicalNotchWidth,
-            background: background
+            background: background,
+            widthOffset: widthOffset
         )
         .frame(maxWidth: .infinity, alignment: .center)
     }

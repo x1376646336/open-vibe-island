@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 @preconcurrency import MarkdownUI
 import OpenIslandCore
@@ -298,7 +299,8 @@ struct IslandPanelView: View {
             minWidth: 70,
             background: model.islandBackgroundStyle.color,
             translucent: model.translucentIslandSurface && layout == .external,
-            usageAlertPercentage: model.isUsageWarningTriggered ? model.highestUsagePercentage : nil
+            usageAlertPercentage: model.isUsageWarningTriggered ? model.highestUsagePercentage : nil,
+            widthOffset: model.islandClosedWidthOffset
         )
     }
 
@@ -382,7 +384,11 @@ struct IslandPanelView: View {
     }
 
     private var closedNotchHeight: CGFloat {
-        (targetOverlayScreen ?? NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }))?.islandClosedHeight ?? 24
+        let baseHeight = (targetOverlayScreen ?? NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }))?.islandClosedHeight ?? 24
+        return OverlayPanelController.adjustedClosedHeight(
+            baseHeight: baseHeight,
+            heightOffset: model.islandClosedHeightOffset
+        )
     }
 
     @ViewBuilder
@@ -3244,7 +3250,84 @@ private struct IslandActionButtonStyle: ButtonStyle {
 
 // MARK: - Menu bar content (unchanged)
 
-// MARK: - MarkdownUI Theme
+// MARK: - MarkdownUI Code Block & Theme
+
+private struct MarkdownCodeBlockView: View {
+    let language: String?
+    let content: String
+
+    @State private var copied = false
+
+    private var trimmedContent: String {
+        content.hasSuffix("\n") ? String(content.dropLast()) : content
+    }
+
+    private var highlightedCode: AttributedString {
+        var result = AttributedString()
+        for span in CodeSyntaxTokenizer.tokenize(trimmedContent, language: language) {
+            var chunk = AttributedString(span.text)
+            chunk.swiftUI.foregroundColor = color(for: span.kind)
+            result.append(chunk)
+        }
+        return result
+    }
+
+    private func color(for kind: CodeTokenKind) -> Color {
+        switch kind {
+        case .plain:    return Color.white.opacity(0.90)
+        case .keyword:  return Color(red: 0.78, green: 0.61, blue: 0.98)
+        case .string:   return Color(red: 0.96, green: 0.73, blue: 0.45)
+        case .comment:  return Color.white.opacity(0.45)
+        case .number:   return Color(red: 0.50, green: 0.84, blue: 0.98)
+        case .typeName: return Color(red: 0.53, green: 0.89, blue: 0.72)
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text(CodeSyntaxTokenizer.displayLanguageName(for: language))
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.62))
+                Spacer(minLength: 0)
+                Button {
+                    let pasteboard = NSPasteboard.general
+                    pasteboard.clearContents()
+                    pasteboard.setString(trimmedContent, forType: .string)
+                    copied = true
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1.5))
+                        copied = false
+                    }
+                } label: {
+                    Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(copied ? Color.green : Color.white.opacity(0.58))
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(Color.white.opacity(0.05))
+
+            Divider().overlay(Color.white.opacity(0.08))
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(highlightedCode)
+                    .font(.system(size: 12, design: .monospaced))
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: true, vertical: true)
+                    .padding(10)
+            }
+        }
+        .background(Color.black.opacity(0.32))
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(Color.white.opacity(0.11), lineWidth: 1)
+        )
+    }
+}
 
 extension MarkdownUI.Theme {
     @MainActor static let completionCard = Theme()
@@ -3266,15 +3349,11 @@ extension MarkdownUI.Theme {
             BackgroundColor(.white.opacity(0.08))
         }
         .codeBlock { configuration in
-            configuration.label
-                .markdownTextStyle {
-                    FontFamilyVariant(.monospaced)
-                    FontSize(12.5)
-                    ForegroundColor(.white.opacity(0.88))
-                }
-                .padding(10)
-                .background(Color.white.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+            MarkdownCodeBlockView(
+                language: configuration.language,
+                content: configuration.content
+            )
+            .markdownMargin(top: 6, bottom: 10)
         }
         .heading1 { configuration in
             configuration.label
