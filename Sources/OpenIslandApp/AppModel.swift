@@ -265,6 +265,15 @@ final class AppModel {
     func installClaudeUsageBridge() { hooks.installClaudeUsageBridge() }
     func uninstallClaudeUsageBridge() { hooks.uninstallClaudeUsageBridge() }
     func updateClaudeConfigDirectory(to newDirectory: URL?) { hooks.updateClaudeConfigDirectory(to: newDirectory) }
+    func primaryConfigDirectory(for agent: MultiConfigAgent) -> URL { hooks.primaryDirectory(for: agent) }
+    func customPrimaryConfigDirectory(for agent: MultiConfigAgent) -> URL? { AgentConfigDirectories.customPrimaryDirectory(for: agent) }
+    func updatePrimaryConfigDirectory(_ newDirectory: URL?, for agent: MultiConfigAgent) { hooks.updatePrimaryConfigDirectory(newDirectory, for: agent) }
+    func extraConfigBranches(for agent: MultiConfigAgent) -> [ExtraConfigBranchStatus] { hooks.extraBranchStatuses[agent] ?? [] }
+    func addExtraConfigDirectory(_ directory: URL, for agent: MultiConfigAgent) { hooks.addExtraConfigDirectory(directory, for: agent) }
+    func removeExtraConfigDirectory(_ directory: URL, for agent: MultiConfigAgent) { hooks.removeExtraConfigDirectory(directory, for: agent) }
+    func installHooksOnExtraBranch(_ directoryURL: URL, for agent: MultiConfigAgent) { hooks.installHooksOnExtraBranch(directoryURL, for: agent) }
+    func uninstallHooksFromExtraBranch(_ directoryURL: URL, for agent: MultiConfigAgent) { hooks.uninstallHooksFromExtraBranch(directoryURL, for: agent) }
+    func syncHooksToAllExtraBranches(for agent: MultiConfigAgent) { hooks.syncHooksToAllExtraBranches(for: agent) }
     func runHealthChecks() { hooks.runHealthChecks() }
     func repairHooks() {
         Task { @MainActor in
@@ -652,6 +661,68 @@ final class AppModel {
     }
 
     let barkNotifier: BarkPushNotifier
+    let localPortMonitor: LocalPortMonitor
+
+    var hostedAppRules: [HostedAppRule] = HostedAppPolicy.defaultRules {
+        didSet {
+            guard hasFinishedInit, hostedAppRules != oldValue else { return }
+            if let data = try? JSONEncoder().encode(hostedAppRules) {
+                UserDefaults.standard.set(data, forKey: HostedAppPolicy.defaultsKey)
+            }
+            syncObserveOnlyHostApps()
+        }
+    }
+
+    func localPorts(for sessionID: String) -> [LocalListeningPort] {
+        localPortMonitor.ports(for: sessionID)
+    }
+
+    func openLocalPort(_ port: LocalListeningPort) {
+        localPortMonitor.openInBrowser(port)
+    }
+
+    @discardableResult
+    func stopLocalPort(_ port: LocalListeningPort) -> Bool {
+        let stopped = localPortMonitor.stopProcess(port, sessions: state.sessions)
+        if stopped {
+            lastActionMessage = "Sent SIGTERM to \(port.processName) on localhost:\(port.port)."
+        }
+        return stopped
+    }
+
+    func setHostedAppMode(_ mode: HostedAppHandlingMode, for appID: String) {
+        guard let index = hostedAppRules.firstIndex(where: { $0.id == appID }) else { return }
+        hostedAppRules[index].mode = mode
+    }
+
+    func addHostedAppRule(name: String, mode: HostedAppHandlingMode = .observeOnly) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let newRule = HostedAppRule(appName: trimmed, mode: mode, isBuiltIn: false)
+        if let existingIndex = hostedAppRules.firstIndex(where: { $0.id == newRule.id }) {
+            hostedAppRules[existingIndex].mode = mode
+        } else {
+            hostedAppRules.append(newRule)
+        }
+    }
+
+    func removeHostedAppRule(id: String) {
+        hostedAppRules.removeAll { $0.id == id && !$0.isBuiltIn }
+    }
+
+    func isObserveOnlyHostedSession(_ session: AgentSession?) -> Bool {
+        guard let session else { return false }
+        let observeOnlyNames = HostedAppPolicy.observeOnlyAppNames(from: hostedAppRules)
+        return HostedAppPolicy.matchedObserveOnlyHostApp(
+            explicitHostApp: session.jumpTarget?.terminalApp,
+            sessionHostApp: nil,
+            observeOnlyNames: observeOnlyNames
+        ) != nil
+    }
+
+    private func syncObserveOnlyHostApps() {
+        bridgeServer.setObserveOnlyHostApps(HostedAppPolicy.observeOnlyAppNames(from: hostedAppRules))
+    }
 
     func sendTestBarkPush() {
         barkNotifier.sendTestPush(configuration: barkConfiguration)
@@ -846,7 +917,8 @@ final class AppModel {
         quietScenes: QuietSceneMonitor? = nil,
         bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)? = nil,
         globalHotKeyRegistrar: GlobalHotKeyRegistrar? = nil,
-        barkNotifier: BarkPushNotifier? = nil
+        barkNotifier: BarkPushNotifier? = nil,
+        localPortMonitor: LocalPortMonitor? = nil
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
@@ -861,6 +933,7 @@ final class AppModel {
                 resolvedQuietScenes?.isPopupSilenced ?? false
             }
         )
+        self.localPortMonitor = localPortMonitor ?? LocalPortMonitor()
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
@@ -935,6 +1008,13 @@ final class AppModel {
         } else {
             barkConfiguration = BarkConfiguration()
         }
+        if let hostedData = UserDefaults.standard.data(forKey: HostedAppPolicy.defaultsKey),
+           let decodedHosted = try? JSONDecoder().decode([HostedAppRule].self, from: hostedData) {
+            hostedAppRules = HostedAppPolicy.mergedWithBuiltIns(decodedHosted)
+        } else {
+            hostedAppRules = HostedAppPolicy.defaultRules
+        }
+        syncObserveOnlyHostApps()
 
         overlay.appModel = self
         overlay.restoreDisplayPreference()
@@ -1061,7 +1141,9 @@ final class AppModel {
             self?.idleSessionCleanupInterval.seconds
         }
         monitoring.onPeriodicMaintenanceTick = { [weak self] in
-            self?.evaluateAttentionReminders()
+            guard let self else { return }
+            self.evaluateAttentionReminders()
+            self.localPortMonitor.refreshIfNeeded(for: self.state.sessions)
         }
         refreshOverlayDisplayConfiguration()
         hasFinishedInit = true
@@ -1470,6 +1552,7 @@ final class AppModel {
             hooks.refreshPiExtensionStatuses()
             hooks.refreshCursorHookStatus()
             hooks.refreshGrokHookStatus()
+            hooks.refreshExtraBranchStatuses()
             hooks.refreshClaudeUsageState()
             hooks.startClaudeUsageMonitoringIfNeeded()
             if showCodexUsage {
@@ -1979,7 +2062,8 @@ final class AppModel {
         state.sessions.filter { session in
             guard session.isVisibleInIsland,
                   session.phase == .waitingForApproval,
-                  let request = session.permissionRequest else {
+                  let request = session.permissionRequest,
+                  !isObserveOnlyHostedSession(session) else {
                 return false
             }
             return !request.requiresTerminalApproval
@@ -2253,6 +2337,9 @@ final class AppModel {
                 }
                 guard !Task.isCancelled,
                       let currentSession = self.state.session(id: reminder.sessionID) else { continue }
+                if reminder.isDecision, self.isObserveOnlyHostedSession(currentSession) {
+                    continue
+                }
                 let event: NotificationSoundEvent = reminder.isDecision ? .waiting : .completed
                 self.playNotificationSound(event)
                 if self.notchStatus == .closed {
@@ -2298,6 +2385,9 @@ final class AppModel {
 
         switch event {
         case let .permissionRequested(payload):
+            guard !isObserveOnlyHostedSession(state.session(id: sessionID)) else {
+                return nil
+            }
             return IslandNotificationQueue.Item(
                 kind: .decision,
                 surface: surface,
@@ -2310,6 +2400,9 @@ final class AppModel {
                 suppressWhenFrontmost: false
             )
         case let .questionAsked(payload):
+            guard !isObserveOnlyHostedSession(state.session(id: sessionID)) else {
+                return nil
+            }
             return IslandNotificationQueue.Item(
                 kind: .decision,
                 surface: surface,

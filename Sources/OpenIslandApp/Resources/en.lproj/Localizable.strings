@@ -214,6 +214,23 @@
 "setup.hookWatcher.rateLimitedTitle" = "External Hook Overwrite Detected";
 "setup.hookWatcher.rateLimitedMessage" = "Another tool repeatedly overwrote Open Island hooks, so auto-repair was paused. Check CC Switch or other hook managers, then retry.";
 "setup.hookWatcher.retry" = "Retry Repair";
+"setup.configDirs.section" = "Agent Config Directories";
+"setup.configDirs.footer" = "Customize primary config folders or add enterprise/profile branch paths for Claude, Codex, Grok, and Kimi. Hooks in added branches are checked and watched automatically.";
+"setup.configDirs.addBranch" = "+ Branch";
+"setup.configDirs.syncBranches" = "Install to All Branches";
+"setup.configDirs.branchReady" = "Installed";
+"setup.configDirs.branchMissing" = "Not installed";
+"setup.configDirs.installBranch" = "Install";
+"setup.configDirs.removeBranchHooks" = "Uninstall";
+"setup.configDirs.removeBranch" = "Remove Branch Path";
+"setup.hostedApps.section" = "Hosted IDE Rules";
+"setup.hostedApps.footer" = "When set to “Host Handles Approvals”, Open Island passes permission hooks straight through to the host IDE so it won't block integrated agent approvals, while still tracking progress and completions.";
+"setup.hostedApps.mode.interactive" = "Island & Host";
+"setup.hostedApps.mode.observeOnly" = "Host Handles Approvals";
+"setup.hostedApps.customPlaceholder" = "Add custom host app (e.g. PyCharm)";
+"setup.hostedApps.add" = "Add";
+"ports.openTooltip" = "Open http://localhost:%lld in browser (%@)";
+"ports.stopTooltip" = "Stop %@ (PID %d via SIGTERM)";
 
 /* Settings - Shortcuts */
 "settings.shortcuts.globalSection" = "Global Hotkey";

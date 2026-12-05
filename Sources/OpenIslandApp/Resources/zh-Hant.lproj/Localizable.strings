@@ -214,6 +214,23 @@
 "setup.hookWatcher.rateLimitedTitle" = "偵測到外部工具反覆覆寫 Hooks";
 "setup.hookWatcher.rateLimitedMessage" = "其他工具在短時間內多次覆寫了 Open Island 的 Hooks，已暫停自動修復。請檢查 CC Switch 等設定管理工具後再重試。";
 "setup.hookWatcher.retry" = "重新修復";
+"setup.configDirs.section" = "設定目錄與多分支路徑";
+"setup.configDirs.footer" = "支援為 Claude、Codex、Grok 與 Kimi 自訂主設定目錄或新增多分支/企業隔離設定目錄；新增的分支設定也會一併健檢並受保護監聽。";
+"setup.configDirs.addBranch" = "+ 新增分支";
+"setup.configDirs.syncBranches" = "同步安裝到全部分支";
+"setup.configDirs.branchReady" = "已安裝";
+"setup.configDirs.branchMissing" = "未安裝";
+"setup.configDirs.installBranch" = "安裝";
+"setup.configDirs.removeBranchHooks" = "解除安裝";
+"setup.configDirs.removeBranch" = "移除此分支目錄";
+"setup.hostedApps.section" = "Hosted Apps 宿主託管規則";
+"setup.hostedApps.footer" = "設為「僅由宿主 IDE 核准」後，來自對應 IDE（如 Cursor、Antigravity、VS Code）內部的權限請求會直接交還宿主處理而不阻塞，靈動島仍保留進度觀察與完成通知。";
+"setup.hostedApps.mode.interactive" = "靈動島參與核准";
+"setup.hostedApps.mode.observeOnly" = "僅由宿主 IDE 核准";
+"setup.hostedApps.customPlaceholder" = "新增自訂宿主應用程式名稱（如 PyCharm）";
+"setup.hostedApps.add" = "新增";
+"ports.openTooltip" = "在瀏覽器開啟 http://localhost:%lld（%@）";
+"ports.stopTooltip" = "向 %@（PID %d）傳送 SIGTERM 停止監聽";
 
 /* Settings - Shortcuts */
 "settings.shortcuts.globalSection" = "全域快捷鍵";

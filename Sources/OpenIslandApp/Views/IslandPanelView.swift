@@ -656,6 +656,9 @@ struct IslandPanelView: View {
             preferAutoModeForPlanApproval: model.preferAutoModeForPlanApproval,
             showKeycapHints: model.showsKeycapHintsOverlay && isFocusedRow,
             keyboardEvent: model.latestKeyboardEvent,
+            localPorts: model.localPorts(for: session.id),
+            onOpenPort: { model.openLocalPort($0) },
+            onStopPort: { _ = model.stopLocalPort($0) },
             onApprove: { model.approvePermission(for: session.id, action: $0) },
             onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
             onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
@@ -1357,6 +1360,9 @@ private struct IslandSessionRow: View {
     var preferAutoModeForPlanApproval: Bool = false
     var showKeycapHints: Bool = false
     var keyboardEvent: PanelKeyboardEvent? = nil
+    var localPorts: [LocalListeningPort] = []
+    var onOpenPort: ((LocalListeningPort) -> Void)?
+    var onStopPort: ((LocalListeningPort) -> Void)?
     var onApprove: ((ApprovalAction) -> Void)?
     var onAnswer: ((QuestionPromptResponse) -> Void)?
     var onReply: ((String) -> Void)?
@@ -1489,6 +1495,9 @@ private struct IslandSessionRow: View {
             Spacer(minLength: 10)
 
             HStack(spacing: 6) {
+                if !localPorts.isEmpty {
+                    localPortSummaryPill
+                }
                 if totalSubagentCount > 0 {
                     subagentCountBadge
                 }
@@ -1551,6 +1560,89 @@ private struct IslandSessionRow: View {
             .padding(.trailing, sideInset)
             .padding(.bottom, 10)
         }
+
+        if !localPorts.isEmpty {
+            localPortsBar
+        }
+    }
+
+    private var localPortSummaryPill: some View {
+        let firstPort = localPorts[0]
+        let label = localPorts.count == 1
+            ? ":\(firstPort.port)"
+            : ":\(firstPort.port) +\(localPorts.count - 1)"
+        return Button {
+            onOpenPort?(firstPort)
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(IslandDesignPalette.Status.completed)
+                    .frame(width: 5, height: 5)
+                Text(label)
+                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(V6Palette.paper.opacity(0.84))
+            }
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(IslandDesignPalette.Status.completed.opacity(0.12), in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(IslandDesignPalette.Status.completed.opacity(0.28), lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .help(lang.t("ports.openTooltip", firstPort.port, firstPort.processName))
+    }
+
+    private var localPortsBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(localPorts.prefix(4)) { entry in
+                    HStack(spacing: 5) {
+                        Button {
+                            onOpenPort?(entry)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "globe")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(IslandDesignPalette.Status.completed)
+                                Text("localhost:\(entry.port)")
+                                    .font(.system(size: 10.2, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(V6Palette.paper.opacity(0.9))
+                                Text(entry.processName)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(V6Palette.paper.opacity(0.45))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .help(lang.t("ports.openTooltip", entry.port, entry.processName))
+
+                        if let onStopPort {
+                            Button {
+                                onStopPort(entry)
+                            } label: {
+                                Image(systemName: "stop.circle.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(.orange.opacity(0.85))
+                            }
+                            .buttonStyle(.plain)
+                            .help(lang.t("ports.stopTooltip", entry.processName, entry.pid))
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.05), in: Capsule())
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(.white.opacity(0.10), lineWidth: 0.75)
+                    )
+                }
+            }
+        }
+        .padding(.leading, detailLeadingInset)
+        .padding(.trailing, sideInset)
+        .padding(.bottom, 10)
     }
 
     private var subagentCountBadge: some View {

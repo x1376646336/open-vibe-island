@@ -292,6 +292,9 @@ public enum HookHealthCheck {
     /// Runs health checks across all 16 supported hook and extension integrations.
     public static func checkAll(
         claudeDirectory: URL = ClaudeConfigDirectory.resolved(),
+        codexDirectory: URL? = nil,
+        grokDirectory: URL? = nil,
+        kimiDirectory: URL? = nil,
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
         hooksBinaryURL: URL? = nil,
         managedHooksBinaryURL: URL = ManagedHooksBinary.defaultURL(),
@@ -311,7 +314,7 @@ public enum HookHealthCheck {
         )
         reports.append(
             checkCodex(
-                codexDirectory: homeDirectory.appendingPathComponent(".codex", isDirectory: true),
+                codexDirectory: codexDirectory ?? homeDirectory.appendingPathComponent(".codex", isDirectory: true),
                 hooksBinaryURL: hooksBinaryURL,
                 managedHooksBinaryURL: managedHooksBinaryURL,
                 expectInstalled: installedIntents.contains(.codex),
@@ -374,14 +377,14 @@ public enum HookHealthCheck {
                 fileManager: fileManager
             ),
             checkKimi(
-                kimiDirectory: homeDirectory.appendingPathComponent(".kimi", isDirectory: true),
+                kimiDirectory: kimiDirectory ?? homeDirectory.appendingPathComponent(".kimi", isDirectory: true),
                 hooksBinaryURL: hooksBinaryURL,
                 managedHooksBinaryURL: managedHooksBinaryURL,
                 expectInstalled: installedIntents.contains(.kimi),
                 fileManager: fileManager
             ),
             checkGrok(
-                grokDirectory: homeDirectory.appendingPathComponent(".grok", isDirectory: true),
+                grokDirectory: grokDirectory ?? homeDirectory.appendingPathComponent(".grok", isDirectory: true),
                 hooksBinaryURL: hooksBinaryURL,
                 managedHooksBinaryURL: managedHooksBinaryURL,
                 expectInstalled: installedIntents.contains(.grok),

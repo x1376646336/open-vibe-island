@@ -90,12 +90,51 @@ public final class BridgeServer: @unchecked Sendable {
     /// state — it only contains sessions created via bridge hooks and is
     /// overwritten whenever AppModel pushes a fresh snapshot.
     private var localState = SessionState()
+    private var observeOnlyHostApps: Set<String> = []
 
     public init(
         socketURL: URL = BridgeSocketLocation.defaultURL
     ) {
         self.socketURL = socketURL
         queue.setSpecific(key: queueKey, value: ())
+    }
+
+    public func setObserveOnlyHostApps(_ appNames: Set<String>) {
+        let normalized = Set(appNames.map { HostedAppPolicy.normalizeAppName($0) }.filter { !$0.isEmpty })
+        queue.async { [weak self] in
+            self?.observeOnlyHostApps = normalized
+        }
+    }
+
+    private func passThroughObserveOnlyApprovalIfNeeded(
+        explicitHostApp: String?,
+        sessionID: String,
+        clientID: UUID,
+        isQuestion: Bool = false
+    ) -> Bool {
+        guard let matchedHost = HostedAppPolicy.matchedObserveOnlyHostApp(
+            explicitHostApp: explicitHostApp,
+            sessionHostApp: localState.session(id: sessionID)?.jumpTarget?.terminalApp,
+            observeOnlyNames: observeOnlyHostApps
+        ) else {
+            return false
+        }
+
+        let summary = isQuestion
+            ? "Waiting for response in \(matchedHost)."
+            : "Waiting for approval in \(matchedHost)."
+        emit(
+            .activityUpdated(
+                SessionActivityUpdated(
+                    sessionID: sessionID,
+                    summary: summary,
+                    phase: .running,
+                    timestamp: .now
+                )
+            )
+        )
+        send(.response(.acknowledged), to: clientID)
+        return true
     }
 
     deinit {
@@ -548,6 +587,14 @@ public final class BridgeServer: @unchecked Sendable {
             synchronizeJumpTarget(for: payload)
             synchronizeCodexMetadata(for: payload)
 
+            if passThroughObserveOnlyApprovalIfNeeded(
+                explicitHostApp: payload.terminalApp,
+                sessionID: payload.sessionID,
+                clientID: clientID
+            ) {
+                return
+            }
+
             let command = payload.commandPreview ?? "Bash command"
 
             let approvalEvent = AgentEvent.permissionRequested(
@@ -575,6 +622,14 @@ public final class BridgeServer: @unchecked Sendable {
             ensureSessionExists(for: payload)
             synchronizeJumpTarget(for: payload)
             synchronizeCodexMetadata(for: payload)
+
+            if passThroughObserveOnlyApprovalIfNeeded(
+                explicitHostApp: payload.terminalApp,
+                sessionID: payload.sessionID,
+                clientID: clientID
+            ) {
+                return
+            }
 
             emit(
                 .permissionRequested(
@@ -745,6 +800,14 @@ public final class BridgeServer: @unchecked Sendable {
             ensureClaudeSessionExists(for: payload)
             synchronizeClaudeJumpTarget(for: payload)
             synchronizeClaudeMetadata(for: payload)
+
+            if passThroughObserveOnlyApprovalIfNeeded(
+                explicitHostApp: payload.terminalApp,
+                sessionID: payload.sessionID,
+                clientID: clientID
+            ) {
+                return
+            }
 
             if let prompt = payload.questionPrompt {
                 emit(
@@ -1144,6 +1207,14 @@ public final class BridgeServer: @unchecked Sendable {
             synchronizeOpenCodeJumpTarget(for: payload)
             synchronizeOpenCodeMetadata(for: payload)
 
+            if passThroughObserveOnlyApprovalIfNeeded(
+                explicitHostApp: payload.terminalApp,
+                sessionID: payload.sessionID,
+                clientID: clientID
+            ) {
+                return
+            }
+
             emit(
                 .permissionRequested(
                     PermissionRequested(
@@ -1170,6 +1241,15 @@ public final class BridgeServer: @unchecked Sendable {
             ensureOpenCodeSessionExists(for: payload)
             synchronizeOpenCodeJumpTarget(for: payload)
             synchronizeOpenCodeMetadata(for: payload)
+
+            if passThroughObserveOnlyApprovalIfNeeded(
+                explicitHostApp: payload.terminalApp,
+                sessionID: payload.sessionID,
+                clientID: clientID,
+                isQuestion: true
+            ) {
+                return
+            }
 
             emit(
                 .questionAsked(

@@ -623,6 +623,7 @@ struct SetupSettingsPane: View {
     @State private var confirmingUninstallHermes = false
     @State private var confirmingUninstallAntigravity = false
     @State private var confirmingUninstallClaudeUsage = false
+    @State private var newCustomHostedAppName = ""
 
     private var lang: LanguageManager { model.lang }
 
@@ -644,7 +645,8 @@ struct SetupSettingsPane: View {
                 hookWatcherRateLimitedBanner
             }
 
-            claudeConfigDirectorySection
+            configDirectoriesSection
+            hostedAppsSection
 
             Section(lang.t("setup.section.hooks")) {
                 hookRow(
@@ -1018,13 +1020,36 @@ struct SetupSettingsPane: View {
     }
 
     @ViewBuilder
-    private var claudeConfigDirectorySection: some View {
+    private var configDirectoriesSection: some View {
         Section {
+            ForEach(MultiConfigAgent.allCases) { agent in
+                multiConfigDirectoryRow(for: agent)
+            }
+        } header: {
+            HStack(spacing: 4) {
+                Text(lang.t("setup.configDirs.section"))
+                Text(lang.t("setup.optional"))
+                    .foregroundStyle(.tertiary)
+            }
+        } footer: {
+            Text(lang.t("setup.configDirs.footer"))
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    @ViewBuilder
+    private func multiConfigDirectoryRow(for agent: MultiConfigAgent) -> some View {
+        let primaryURL = model.primaryConfigDirectory(for: agent)
+        let hasCustomPrimary = model.customPrimaryConfigDirectory(for: agent) != nil
+        let branches = model.extraConfigBranches(for: agent)
+
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(lang.t("setup.claudeConfigDir.title"))
-                        Text(ClaudeConfigDirectory.resolved().path)
+                        Text(agent.displayName)
+                        Text(primaryURL.path)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
@@ -1033,33 +1058,145 @@ struct SetupSettingsPane: View {
                 } icon: {
                     Image(systemName: "folder")
                 }
+
                 Spacer()
-                if ClaudeConfigDirectory.customDirectory != nil {
+
+                if hasCustomPrimary {
                     Button(lang.t("setup.claudeConfigDir.reset")) {
-                        model.updateClaudeConfigDirectory(to: nil)
+                        model.updatePrimaryConfigDirectory(nil, for: agent)
                     }
                     .font(.caption)
                 }
+
                 Button(lang.t("setup.claudeConfigDir.choose")) {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    panel.canCreateDirectories = true
-                    panel.showsHiddenFiles = true
-                    panel.prompt = lang.t("setup.claudeConfigDir.choose")
-                    if panel.runModal() == .OK, let url = panel.url {
-                        model.updateClaudeConfigDirectory(to: url)
+                    if let url = pickDirectory(prompt: lang.t("setup.claudeConfigDir.choose")) {
+                        model.updatePrimaryConfigDirectory(url, for: agent)
+                    }
+                }
+                .font(.caption)
+
+                Button(lang.t("setup.configDirs.addBranch")) {
+                    if let url = pickDirectory(prompt: lang.t("setup.configDirs.addBranch")) {
+                        model.addExtraConfigDirectory(url, for: agent)
+                    }
+                }
+                .font(.caption)
+            }
+
+            if !branches.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(branches) { branch in
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(branch.hooksInstalled && branch.isHealthy ? Color.green : Color.orange)
+                                .frame(width: 6, height: 6)
+
+                            Text(branch.directoryURL.path)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+
+                            Spacer()
+
+                            Text(branch.hooksInstalled ? lang.t("setup.configDirs.branchReady") : lang.t("setup.configDirs.branchMissing"))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+
+                            if branch.hooksInstalled {
+                                Button(lang.t("setup.configDirs.removeBranchHooks")) {
+                                    model.uninstallHooksFromExtraBranch(branch.directoryURL, for: agent)
+                                }
+                                .font(.caption2)
+                            } else {
+                                Button(lang.t("setup.configDirs.installBranch")) {
+                                    model.installHooksOnExtraBranch(branch.directoryURL, for: agent)
+                                }
+                                .font(.caption2)
+                            }
+
+                            Button {
+                                model.removeExtraConfigDirectory(branch.directoryURL, for: agent)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                            .help(lang.t("setup.configDirs.removeBranch"))
+                        }
+                    }
+
+                    Button(lang.t("setup.configDirs.syncBranches")) {
+                        model.syncHooksToAllExtraBranches(for: agent)
+                    }
+                    .font(.caption2)
+                }
+                .padding(.leading, 26)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func pickDirectory(prompt: String) -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.showsHiddenFiles = true
+        panel.prompt = prompt
+        guard panel.runModal() == .OK else { return nil }
+        return panel.url
+    }
+
+    @ViewBuilder
+    private var hostedAppsSection: some View {
+        Section {
+            ForEach(model.hostedAppRules) { rule in
+                HStack(spacing: 8) {
+                    Text(rule.appName)
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    Picker("", selection: Binding(
+                        get: { rule.mode },
+                        set: { model.setHostedAppMode($0, for: rule.id) }
+                    )) {
+                        Text(lang.t("setup.hostedApps.mode.interactive")).tag(HostedAppHandlingMode.interactive)
+                        Text(lang.t("setup.hostedApps.mode.observeOnly")).tag(HostedAppHandlingMode.observeOnly)
+                    }
+                    .labelsHidden()
+                    .frame(width: 210)
+
+                    if !rule.isBuiltIn {
+                        Button {
+                            model.removeHostedAppRule(id: rule.id)
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
-        } header: {
-            HStack(spacing: 4) {
-                Text(lang.t("setup.claudeConfigDir.section"))
-                Text(lang.t("setup.optional"))
-                    .foregroundStyle(.tertiary)
+
+            HStack(spacing: 8) {
+                TextField(lang.t("setup.hostedApps.customPlaceholder"), text: $newCustomHostedAppName)
+                    .textFieldStyle(.roundedBorder)
+
+                Button(lang.t("setup.hostedApps.add")) {
+                    let trimmed = newCustomHostedAppName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    model.addHostedAppRule(name: trimmed, mode: .observeOnly)
+                    newCustomHostedAppName = ""
+                }
+                .disabled(newCustomHostedAppName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
+        } header: {
+            Text(lang.t("setup.hostedApps.section"))
         } footer: {
-            Text(lang.t("setup.claudeConfigDir.footer"))
+            Text(lang.t("setup.hostedApps.footer"))
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
         }

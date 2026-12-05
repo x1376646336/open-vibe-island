@@ -2,6 +2,17 @@ import Foundation
 import Observation
 import OpenIslandCore
 
+struct ExtraConfigBranchStatus: Equatable, Identifiable, Sendable {
+    let agent: MultiConfigAgent
+    let directoryURL: URL
+    let hooksInstalled: Bool
+    let isHealthy: Bool
+
+    var id: String {
+        "\(agent.rawValue):\(directoryURL.path)"
+    }
+}
+
 @MainActor
 @Observable
 final class HookInstallationCoordinator {
@@ -10,7 +21,7 @@ final class HookInstallationCoordinator {
 
     init(
         intentStore: AgentIntentStore = AgentIntentStore(),
-        codexHookInstallationManager: CodexHookInstallationManager = CodexHookInstallationManager(),
+        codexHookInstallationManager: CodexHookInstallationManager? = nil,
         claudeDirectoryOverride: URL? = nil,
         qoderHookInstallationManager: ClaudeHookInstallationManager = ClaudeHookInstallationManager(
             claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qoder", isDirectory: true),
@@ -31,8 +42,8 @@ final class HookInstallationCoordinator {
         openCodePluginInstallationManager: OpenCodePluginInstallationManager = OpenCodePluginInstallationManager(),
         cursorHookInstallationManager: CursorHookInstallationManager = CursorHookInstallationManager(),
         geminiHookInstallationManager: GeminiHookInstallationManager = GeminiHookInstallationManager(),
-        kimiHookInstallationManager: KimiHookInstallationManager = KimiHookInstallationManager(),
-        grokHookInstallationManager: GrokHookInstallationManager = GrokHookInstallationManager(),
+        kimiHookInstallationManager: KimiHookInstallationManager? = nil,
+        grokHookInstallationManager: GrokHookInstallationManager? = nil,
         zcodeHookInstallationManager: ZCodeHookInstallationManager = ZCodeHookInstallationManager(),
         hermesHookInstallationManager: HermesHookInstallationManager = HermesHookInstallationManager(),
         antigravityHookInstallationManager: AntigravityHookInstallationManager = AntigravityHookInstallationManager(),
@@ -41,7 +52,7 @@ final class HookInstallationCoordinator {
         homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
         self.intentStore = intentStore
-        self.codexHookInstallationManager = codexHookInstallationManager
+        self.codexHookInstallationManagerOverride = codexHookInstallationManager
         self.claudeDirectoryOverride = claudeDirectoryOverride
         self.qoderHookInstallationManager = qoderHookInstallationManager
         self.qwenCodeHookInstallationManager = qwenCodeHookInstallationManager
@@ -50,8 +61,8 @@ final class HookInstallationCoordinator {
         self.openCodePluginInstallationManager = openCodePluginInstallationManager
         self.cursorHookInstallationManager = cursorHookInstallationManager
         self.geminiHookInstallationManager = geminiHookInstallationManager
-        self.kimiHookInstallationManager = kimiHookInstallationManager
-        self.grokHookInstallationManager = grokHookInstallationManager
+        self.kimiHookInstallationManagerOverride = kimiHookInstallationManager
+        self.grokHookInstallationManagerOverride = grokHookInstallationManager
         self.zcodeHookInstallationManager = zcodeHookInstallationManager
         self.hermesHookInstallationManager = hermesHookInstallationManager
         self.antigravityHookInstallationManager = antigravityHookInstallationManager
@@ -102,18 +113,43 @@ final class HookInstallationCoordinator {
     var onStatusMessage: ((String) -> Void)?
 
     @ObservationIgnored
-    private let codexHookInstallationManager: CodexHookInstallationManager
+    private let codexHookInstallationManagerOverride: CodexHookInstallationManager?
 
     @ObservationIgnored
     private let claudeDirectoryOverride: URL?
 
-    /// Computed so it always reflects the latest `ClaudeConfigDirectory` setting unless overridden in tests.
+    @ObservationIgnored
+    private let kimiHookInstallationManagerOverride: KimiHookInstallationManager?
+
+    @ObservationIgnored
+    private let grokHookInstallationManagerOverride: GrokHookInstallationManager?
+
+    /// Computed so it always reflects the latest `AgentConfigDirectories` settings unless overridden in tests.
     private var resolvedClaudeDirectory: URL {
-        claudeDirectoryOverride ?? ClaudeConfigDirectory.resolved()
+        claudeDirectoryOverride ?? AgentConfigDirectories.primaryDirectory(for: .claude, homeDirectory: homeDirectoryURL)
+    }
+
+    private var resolvedCodexDirectory: URL {
+        codexHookInstallationManagerOverride?.codexDirectory
+            ?? AgentConfigDirectories.primaryDirectory(for: .codex, homeDirectory: homeDirectoryURL)
+    }
+
+    private var resolvedGrokDirectory: URL {
+        grokHookInstallationManagerOverride?.grokDirectory
+            ?? AgentConfigDirectories.primaryDirectory(for: .grok, homeDirectory: homeDirectoryURL)
+    }
+
+    private var resolvedKimiDirectory: URL {
+        kimiHookInstallationManagerOverride?.kimiDirectory
+            ?? AgentConfigDirectories.primaryDirectory(for: .kimi, homeDirectory: homeDirectoryURL)
     }
 
     private var claudeHookInstallationManager: ClaudeHookInstallationManager {
         ClaudeHookInstallationManager(claudeDirectory: resolvedClaudeDirectory)
+    }
+
+    private var codexHookInstallationManager: CodexHookInstallationManager {
+        codexHookInstallationManagerOverride ?? CodexHookInstallationManager(codexDirectory: resolvedCodexDirectory)
     }
 
     @ObservationIgnored
@@ -137,11 +173,15 @@ final class HookInstallationCoordinator {
     @ObservationIgnored
     private let geminiHookInstallationManager: GeminiHookInstallationManager
 
-    @ObservationIgnored
-    private let kimiHookInstallationManager: KimiHookInstallationManager
+    private var kimiHookInstallationManager: KimiHookInstallationManager {
+        kimiHookInstallationManagerOverride ?? KimiHookInstallationManager(kimiDirectory: resolvedKimiDirectory)
+    }
 
-    @ObservationIgnored
-    private let grokHookInstallationManager: GrokHookInstallationManager
+    private var grokHookInstallationManager: GrokHookInstallationManager {
+        grokHookInstallationManagerOverride ?? GrokHookInstallationManager(grokDirectory: resolvedGrokDirectory)
+    }
+
+    var extraBranchStatuses: [MultiConfigAgent: [ExtraConfigBranchStatus]] = [:]
 
     @ObservationIgnored
     private let zcodeHookInstallationManager: ZCodeHookInstallationManager
@@ -629,30 +669,165 @@ final class HookInstallationCoordinator {
         return status.featureFlagEnabled ? "feature on · no managed hooks" : "feature off · no managed hooks"
     }
 
-    // MARK: - Claude config directory
+    // MARK: - Multi-agent config directories & branch profiles
+
+    func primaryDirectory(for agent: MultiConfigAgent) -> URL {
+        switch agent {
+        case .claude: resolvedClaudeDirectory
+        case .codex:  resolvedCodexDirectory
+        case .grok:   resolvedGrokDirectory
+        case .kimi:   resolvedKimiDirectory
+        }
+    }
+
+    func updatePrimaryConfigDirectory(_ newDirectory: URL?, for agent: MultiConfigAgent) {
+        let oldDirectory = primaryDirectory(for: agent)
+        AgentConfigDirectories.setCustomPrimaryDirectory(newDirectory, for: agent)
+
+        switch agent {
+        case .claude:
+            let oldHadHooks = claudeHookStatus?.managedHooksPresent == true
+            refreshClaudeHookStatus()
+            refreshClaudeUsageState()
+            let newPath = primaryDirectory(for: .claude).path
+            if oldHadHooks, oldDirectory.path != newPath {
+                onStatusMessage?("Claude config directory changed to \(newPath). Hooks in \(oldDirectory.path) were not removed — uninstall them manually if no longer needed.")
+            } else {
+                onStatusMessage?("Claude config directory set to \(newPath).")
+            }
+        case .codex:
+            refreshCodexHookStatus()
+            refreshCodexUsageState()
+            onStatusMessage?("Codex config directory set to \(primaryDirectory(for: .codex).path).")
+        case .grok:
+            refreshGrokHookStatus()
+            onStatusMessage?("Grok config directory set to \(primaryDirectory(for: .grok).path).")
+        case .kimi:
+            refreshKimiHookStatus()
+            onStatusMessage?("Kimi config directory set to \(primaryDirectory(for: .kimi).path).")
+        }
+
+        refreshExtraBranchStatuses()
+        syncHookWatcher()
+        runHealthChecks()
+    }
 
     /// Updates the custom Claude config directory, cleans up old hooks if present, and refreshes status.
     func updateClaudeConfigDirectory(to newDirectory: URL?) {
-        let oldDirectory = ClaudeConfigDirectory.resolved()
-        let oldHadHooks = claudeHookStatus?.managedHooksPresent == true
+        updatePrimaryConfigDirectory(newDirectory, for: .claude)
+    }
 
-        ClaudeConfigDirectory.customDirectory = newDirectory
-
-        // Refresh status from the new directory
-        refreshClaudeHookStatus()
-        refreshClaudeUsageState()
+    func addExtraConfigDirectory(_ directory: URL, for agent: MultiConfigAgent) {
+        AgentConfigDirectories.addExtraDirectory(directory, for: agent, homeDirectory: homeDirectoryURL)
+        refreshExtraBranchStatuses()
         syncHookWatcher()
         runHealthChecks()
+        onStatusMessage?("Added \(agent.displayName) config branch at \(directory.standardizedFileURL.path).")
+    }
 
-        let newPath = ClaudeConfigDirectory.resolved().path
-        if oldHadHooks {
-            let oldPath = oldDirectory.path
-            if oldPath != newPath {
-                onStatusMessage?("Claude config directory changed to \(newPath). Hooks in \(oldPath) were not removed — uninstall them manually if no longer needed.")
+    func removeExtraConfigDirectory(_ directory: URL, for agent: MultiConfigAgent) {
+        AgentConfigDirectories.removeExtraDirectory(directory, for: agent)
+        refreshExtraBranchStatuses()
+        syncHookWatcher()
+        runHealthChecks()
+        onStatusMessage?("Removed \(agent.displayName) config branch \(directory.standardizedFileURL.path).")
+    }
+
+    func refreshExtraBranchStatuses() {
+        var updated: [MultiConfigAgent: [ExtraConfigBranchStatus]] = [:]
+        let binaryURL = hooksBinaryURL
+        for agent in MultiConfigAgent.allCases {
+            let branches = AgentConfigDirectories.extraDirectories(for: agent, homeDirectory: homeDirectoryURL)
+            updated[agent] = branches.map { branchURL in
+                inspectExtraBranch(agent: agent, directoryURL: branchURL, hooksBinaryURL: binaryURL)
             }
-        } else {
-            onStatusMessage?("Claude config directory set to \(newPath).")
         }
+        extraBranchStatuses = updated
+    }
+
+    func installHooksOnExtraBranch(_ directoryURL: URL, for agent: MultiConfigAgent) {
+        let binaryURL = hooksBinaryURL
+        guard binaryURL != nil else {
+            onStatusMessage?("Build OpenIslandHooks before installing hooks.")
+            return
+        }
+        hookWatcher?.suppressEvents(for: agent.agentIdentifier)
+        do {
+            switch agent {
+            case .claude:
+                _ = try ClaudeHookInstallationManager(claudeDirectory: directoryURL).install(hooksBinaryURL: binaryURL)
+            case .codex:
+                _ = try CodexHookInstallationManager(codexDirectory: directoryURL).install(hooksBinaryURL: binaryURL)
+            case .grok:
+                _ = try GrokHookInstallationManager(grokDirectory: directoryURL).install(hooksBinaryURL: binaryURL)
+            case .kimi:
+                _ = try KimiHookInstallationManager(kimiDirectory: directoryURL).install(hooksBinaryURL: binaryURL)
+            }
+            onStatusMessage?("Installed \(agent.displayName) hooks into \(directoryURL.path).")
+        } catch {
+            onStatusMessage?("Failed to install \(agent.displayName) hooks at \(directoryURL.path): \(error.localizedDescription)")
+        }
+        refreshExtraBranchStatuses()
+        hookWatcher?.refreshBaselines()
+        syncHookWatcher()
+    }
+
+    func uninstallHooksFromExtraBranch(_ directoryURL: URL, for agent: MultiConfigAgent) {
+        hookWatcher?.suppressEvents(for: agent.agentIdentifier)
+        do {
+            switch agent {
+            case .claude:
+                _ = try ClaudeHookInstallationManager(claudeDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+            case .codex:
+                _ = try CodexHookInstallationManager(codexDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+            case .grok:
+                _ = try GrokHookInstallationManager(grokDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+            case .kimi:
+                _ = try KimiHookInstallationManager(kimiDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+            }
+            onStatusMessage?("Removed \(agent.displayName) hooks from \(directoryURL.path).")
+        } catch {
+            onStatusMessage?("Failed to remove \(agent.displayName) hooks from \(directoryURL.path): \(error.localizedDescription)")
+        }
+        refreshExtraBranchStatuses()
+        hookWatcher?.refreshBaselines()
+        syncHookWatcher()
+    }
+
+    func syncHooksToAllExtraBranches(for agent: MultiConfigAgent) {
+        let branches = AgentConfigDirectories.extraDirectories(for: agent, homeDirectory: homeDirectoryURL)
+        for branch in branches {
+            installHooksOnExtraBranch(branch, for: agent)
+        }
+    }
+
+    private func inspectExtraBranch(
+        agent: MultiConfigAgent,
+        directoryURL: URL,
+        hooksBinaryURL: URL?
+    ) -> ExtraConfigBranchStatus {
+        let installed: Bool
+        let report: HookHealthReport
+        switch agent {
+        case .claude:
+            installed = (try? ClaudeHookInstallationManager(claudeDirectory: directoryURL).status(hooksBinaryURL: hooksBinaryURL).managedHooksPresent) ?? false
+            report = HookHealthCheck.checkClaude(claudeDirectory: directoryURL, hooksBinaryURL: hooksBinaryURL, expectInstalled: installed)
+        case .codex:
+            installed = (try? CodexHookInstallationManager(codexDirectory: directoryURL).status(hooksBinaryURL: hooksBinaryURL).managedHooksPresent) ?? false
+            report = HookHealthCheck.checkCodex(codexDirectory: directoryURL, hooksBinaryURL: hooksBinaryURL, expectInstalled: installed)
+        case .grok:
+            installed = (try? GrokHookInstallationManager(grokDirectory: directoryURL).status(hooksBinaryURL: hooksBinaryURL).managedHooksPresent) ?? false
+            report = HookHealthCheck.checkGrok(grokDirectory: directoryURL, hooksBinaryURL: hooksBinaryURL, expectInstalled: installed)
+        case .kimi:
+            installed = (try? KimiHookInstallationManager(kimiDirectory: directoryURL).status(hooksBinaryURL: hooksBinaryURL).managedHooksPresent) ?? false
+            report = HookHealthCheck.checkKimi(kimiDirectory: directoryURL, hooksBinaryURL: hooksBinaryURL, expectInstalled: installed)
+        }
+        return ExtraConfigBranchStatus(
+            agent: agent,
+            directoryURL: directoryURL,
+            hooksInstalled: installed,
+            isHealthy: report.isHealthy
+        )
     }
 
     // MARK: - Auto-update hooks binary
@@ -772,11 +947,17 @@ final class HookInstallationCoordinator {
     private func computeHealthReports() async -> [HookHealthReport] {
         let binaryURL = hooksBinaryURL
         let claudeDir = resolvedClaudeDirectory
+        let codexDir = resolvedCodexDirectory
+        let grokDir = resolvedGrokDirectory
+        let kimiDir = resolvedKimiDirectory
         let homeDir = homeDirectoryURL
         let installedIntents = Set(intentStore.installedAgents())
         return await Task.detached(priority: .utility) {
             HookHealthCheck.checkAll(
                 claudeDirectory: claudeDir,
+                codexDirectory: codexDir,
+                grokDirectory: grokDir,
+                kimiDirectory: kimiDir,
                 homeDirectory: homeDir,
                 hooksBinaryURL: binaryURL,
                 installedIntents: installedIntents
@@ -886,13 +1067,16 @@ final class HookInstallationCoordinator {
     private func watchedConfigURLs(for agent: AgentIdentifier) -> [URL] {
         switch agent {
         case .claudeCode:
-            return [ClaudeConfigDirectory.resolved().appendingPathComponent("settings.json")]
+            return AgentConfigDirectories.allDirectories(for: .claude, homeDirectory: homeDirectoryURL)
+                .map { $0.appendingPathComponent("settings.json") }
         case .codex:
-            let codexDir = homeDirectoryURL.appendingPathComponent(".codex", isDirectory: true)
-            return [
-                codexDir.appendingPathComponent("hooks.json"),
-                codexDir.appendingPathComponent("config.toml"),
-            ]
+            return AgentConfigDirectories.allDirectories(for: .codex, homeDirectory: homeDirectoryURL)
+                .flatMap { codexDir in
+                    [
+                        codexDir.appendingPathComponent("hooks.json"),
+                        codexDir.appendingPathComponent("config.toml"),
+                    ]
+                }
         case .openCode:
             let ocDir = homeDirectoryURL.appendingPathComponent(".config/opencode", isDirectory: true)
             return [
@@ -913,9 +1097,11 @@ final class HookInstallationCoordinator {
         case .codebuddy:
             return [homeDirectoryURL.appendingPathComponent(".codebuddy/settings.json")]
         case .kimi:
-            return [homeDirectoryURL.appendingPathComponent(".kimi/config.toml")]
+            return AgentConfigDirectories.allDirectories(for: .kimi, homeDirectory: homeDirectoryURL)
+                .map { $0.appendingPathComponent("config.toml") }
         case .grok:
-            return [homeDirectoryURL.appendingPathComponent(".grok/hooks/open-island.json")]
+            return AgentConfigDirectories.allDirectories(for: .grok, homeDirectory: homeDirectoryURL)
+                .map { $0.appendingPathComponent("hooks/open-island.json") }
         case .zcode:
             return [homeDirectoryURL.appendingPathComponent(".zcode/cli/config.json")]
         case .hermes:
