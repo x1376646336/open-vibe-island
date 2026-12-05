@@ -106,16 +106,28 @@ Open Island 驻留在 Mac 的**刘海区域**（或顶部栏），为你的 AI c
 
 | 功能 | 说明 |
 |---|---|
-| 刘海 / 顶部栏覆盖层 | 刘海 Mac 在刘海区域，其他 Mac 顶部居中栏 |
-| 设置 | Hook 安装/卸载、用量仪表盘 |
-| 通知模式 | 自适应高度面板，用于权限请求和会话事件 |
-| 通知音效 | 可配置系统音效、静音切换 |
-| 国际化 | English、简体中文 |
-| 会话发现 | 从本地 transcript 自动发现，跨启动持久化 |
+| 刘海 / 顶部栏覆盖层 | 刘海 Mac 在刘海区域，其他 Mac 顶部居中栏，支持按屏幕微调宽高偏移 |
+| 菜单栏配额与仪表盘 | 菜单栏弹出式实时配额面板，外加本地 14 天 JSONL Token / USD 费用图表 |
+| 设置 | Hook 安装/卸载、多维度用量仪表盘、通用、显示、声音、快捷键、实验室、关于 |
+| 键盘优先交互 | 可配置全局快捷键（默认 `⌃⌥Space`）、面板键盘导航（`↑`/`↓`/`Tab`/`1–9`/`⏎`/`Esc`）、按住 `⌥` 键帽提示 |
+| 通知与响应卡片 | 自适应高度通知面板、快速审批（`全部允许`/`全部拒绝`/`拒绝并反馈`）、Markdown 代码高亮与一键复制 |
+| 通知音效与安静时段 | Warm Pixel 默认主题（Pixel Ox 提示音与小牛状态图标）、锁屏/录屏自动静音、安静时段及未处理提醒 |
+| 远程与加密推送 | 端到端加密 Bark 手机推送、SSH 远程会话（`~/.ssh/config` 导入与预检），以及服务端口一键预览 |
+| 国际化 | English、简体中文、繁體中文 |
+| 会话发现与折叠 | 多源本地发现、跨启动持久化、子 Agent 父子折叠聚合与可配置空闲自动清理 |
 | 自动更新 | 基于 Sparkle 的自动更新 |
 | 签名公证 | DMG 打包，Apple 公证 |
 
 </details>
+
+---
+
+## 近期更新亮点
+
+- **体验与交互效率升级（P0–P1）**：新增自适应毛玻璃半透明背景、通知卡片一键全部审批与行内反馈/快捷回复、子 Agent 会话自动归拢至父会话下并显示数量徽章与可选静默完成、全局快捷键与完整键盘导航（按住 `⌥` 显示快捷键提示）、实时辅助功能精准跳转状态引导，以及锁屏/睡眠/屏幕共享自动静音与安静时段（`22:00–08:00`）。
+- **配额监控与 14 天 Token 费用统计（P2）**：新增菜单栏 `MenuBarExtra` 实时配额速览、按日聚合最近 14 天本地 Claude/Codex JSONL Token 用量与美元估算费用图表、收起态配额阈值预警（`≥ 70%/80%/90%`），以及工作区监听端口自动识别（一键在浏览器打开或停止）。
+- **Warm Pixel 默认主题与外观微调**：新增 Warm Pixel（Pixel Ox）默认提示音与动态状态图标，支持按 `刘海` 与 `顶部栏` 模式分别微调收起态宽度（`-24..+24 pt`）与高度（`-8..+12 pt`）偏移，同时支持英文、简体中文和繁体中文三语。
+- **远程 SSH 与健壮性增强**：支持 SSH 远程主机配置、`~/.ssh/config` 自动导入与异步 preflight 诊断、端到端 AES-256-GCM 加密 Bark 推送与离桌识别、16 种 Agent 统一 Hook 健康体检（含 Codex `config.toml` 信任检查与限频自愈）、Antigravity 低延迟 `DispatchSource` 状态监听，以及可配置空闲自动清理周期与多源会话去重防闪烁保护。
 
 ## 快速开始
 
@@ -324,6 +336,8 @@ AI coding 正在成为日常开发流程的一部分，但围绕它的控制层�
   swift run OpenIslandSetup installZcode    # 将受管事件写入 ~/.zcode/cli/config.json
   swift run OpenIslandSetup statusZcode     # 查看受管 hooks 是否已安装
   swift run OpenIslandSetup uninstallZcode  # 移除受管条目，保留用户自定义 hooks
+  ```
+
 - **Hermes Agent** — 基于 hook 的集成，写入 `~/.hermes/config.yaml` 的 `hooks:` 块（Hermes Agent CLI / gateway）。Hermes 以子进程方式运行 shell hooks（`shlex.split` + `shell=False`），JSON payload 通过 stdin 传入。Open Island 通过独立的 `--source hermes` 路径完成解码与会话生命周期映射：会话可见性、`post_llm_call` 驱动的 turn 完成卡片（`extra.user_message` / `extra.assistant_response`），以及 human-in-the-loop 拦截 —— `clarify` 工具的 `pre_tool_call` 弹出问题卡片（`.waitingForAnswer`），`pre_approval_request` 弹出审批卡片（`.waitingForApproval`）。受管安装为每个支持事件追加一条记录，并原样保留用户自建 hooks（首个 `(event, command)` 组合需要一次授权确认，或设置 `hooks_auto_accept: true`）。无 TTY 的运行（gateway、cron、CI）无法弹出该授权提示，因此新装 hooks 在这些场景下会保持未注册状态，需要先用交互式 CLI 授权一次，或设置 `hooks_auto_accept: true`（`HERMES_ACCEPT_HOOKS=1` / `--accept-hooks` 同样生效）。Fire-and-forget：hook 不向 stdout 写任何内容。可在设置窗口安装，或通过 CLI：
 
   ```sh
@@ -331,6 +345,7 @@ AI coding 正在成为日常开发流程的一部分，但围绕它的控制层�
   swift run OpenIslandSetup statusHermes     # 查看受管 hooks 是否已安装
   swift run OpenIslandSetup uninstallHermes  # 移除受管条目，保留用户自建 hooks
   ```
+- **Antigravity** — 基于 `~/.gemini/config/hooks.json`（`"open-island"` 配置项）的 hook 集成，并结合 `AntigravityStatusMonitor`（通过 `DispatchSource` 监听 `~/.gemini/antigravity/conversation_summaries.db` 与 `brain/<id>/.system_generated/logs/transcript.jsonl`）支持 Antigravity Desktop/IDE 与 `agy` CLI；支持父会话与子 Agent 会话折叠关联（`parentConversationID`）、完整提取结束回复并避免已完成轮次卡滞或重开，同时支持应用/终端跳回。
 
 ### 终端支持
 
@@ -342,18 +357,19 @@ AI coding 正在成为日常开发流程的一部分，但围绕它的控制层�
 
 ### UI 与显示
 
-- **刘海覆盖层** — 在有刘海的 Mac 上，island 位于刘海区域；在外接显示器或无刘海 Mac 上，降级为紧凑的顶部居中栏
-- **设置** — Hook 安装/卸载、Codex/Claude 用量仪表盘、通用、显示、声音、快捷键、实验室（高级）、关于
-- **通知模式** — 自适应高度的通知面板，用于权限请求和会话事件
-- **通知音效** — 可配置的系统音效（默认：Bottle），支持静音切换
-- **国际化** — 英文和简体中文
+- **刘海 / 顶部栏覆盖层** — 在有刘海的 Mac 上，island 位于刘海区域；在外接显示器或无刘海 Mac 上，降级为紧凑的顶部居中栏。支持在外观设置中分别为 `刘海` 与 `顶部栏` 模式微调收起态宽度（`-24..+24 pt`）与高度（`-8..+12 pt`）偏移，并可在实验室开启半透明毛玻璃背景
+- **通知与交互体验** — 自适应高度的通知与会话面板；支持审批卡片一键 `全部允许` / `全部拒绝`、`ExitPlanMode` `拒绝并反馈` / `拒绝并中断`、完成卡片快捷回复、Markdown 代码块语法高亮与一键复制
+- **键盘导航与快捷键** — 可自定义全局呼出快捷键（默认 `⌃⌥Space` 及预设方案），面板内支持 `↑`/`↓`/`Tab`/`1–9`/`⏎`/`Esc` 操作，按住 `⌥` 键实时显示键帽提示
+- **通知音效与安静模式** — 默认 Warm Pixel（Pixel Ox）提示音与小牛状态指示，兼容系统音效；支持锁屏/睡眠/屏幕共享自动静音、可配置安静时段（如 `22:00–08:00`）、未处理审批/提问超时提醒（`1m/2m/3m/5m/10m/30m/1h`，默认 `2m`），以及端到端 AES-256-GCM 加密的 Bark 手机推送
+- **设置与多语言** — 包含通用、显示、声音、快捷键、Hook 状态与健康诊断、Claude/Codex 用量与 14 天费用仪表盘、SSH 远程会话、实验室（如计划审批自动模式、子 Agent 通知开关）、关于，支持英文、简体中文与繁体中文
 
 ### 会话管理
 
-- Live session 可见性，支持可展开的详情行
-- Session state reducer（`SessionState.apply`）作为唯一真相源
-- 从本地 transcript 文件和缓存自动发现会话
-- 通过 `ps`/`lsof` 进行进程发现，匹配活跃的 agent
+- Live session 可见性，支持可展开详情行、活跃工作区端口监听（通过 `lsof` 检测并提供浏览器打开 / 停止服务快捷操作），以及子 Agent 会话自动归拢至父会话并带数量徽章
+- Session state reducer（`SessionState.apply`）作为唯一真相源，内置多源防闪烁与空闲清理幂等抑制机制
+- 支持可配置空闲会话自动清理周期（`30m` 至 `24h` 或 `从不`，默认 `2h`），并保护跨重新发现与 `codex app-server` 不重复复活已清理的 stale 会话
+- 从本地 transcript / rollout 文件、缓存及 `DispatchSource` 文件监听实现低延迟会话发现
+- 通过 `ps`/`lsof` 进行进程发现与 Codex App Server / Hosted IDE 感知（对受托管 IDE 遵循只读观测原则），并提供 16 种 Agent 的统一 Hook 健康检查与限频自愈（含 Codex `config.toml` 信任检查）
 
 ### 架构
 
@@ -397,7 +413,15 @@ swift run OpenIslandSetup uninstall
 
 #### 连接 Claude Code
 
-Claude usage 设置可在 app 设置窗口启用，保持 opt-in。bridge 会把受管 `statusLine.command` 写入 `~/.open-island/bin/open-island-statusline`，把 `rate_limits` 缓存到 `/tmp/open-island-rl.json`，不会自动覆盖已有的自定义 status line。
+Claude usage 设置可在 app 设置窗口启用，保持 opt-in。bridge 会把受管 `statusLine.command` 写入 `~/.open-island/bin/open-island-statusline`，把 `rate_limits` 缓存到 `/tmp/open-island-rl.json`，不会自动覆盖已有的自定义 status line。应用还会扫描本地 Claude/Codex JSONL 记录，在用量面板展示最近 14 天 Token 与 USD 估算费用图表，并支持在菜单栏弹出窗与收起态按阈值（`≥ 70% / 80% / 90%`）提示配额告警。
+
+#### 连接远程 SSH 会话（Beta）
+
+可在设置页中添加远程主机配置，或直接从 `~/.ssh/config` 导入；通过生成的 `ssh -R` / `~/.ssh/config` 反向转发配置可将远端事件回传本机，支持 UI 内置异步 **Test SSH Preflight** 检查，也可在本机直接运行部署脚本（详见 [docs/ssh-setup.md](docs/ssh-setup.md)）：
+
+```sh
+./scripts/remote-setup.sh --source all [-p|--port <port>] [-i|--identity <path>] [--socket <path>] user@host
+```
 
 ### 仓库导航
 

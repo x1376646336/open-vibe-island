@@ -107,16 +107,30 @@ Think of it as an open-source [Vibe Island](https://vibeisland.app/) — **free,
 
 | Feature | Description |
 |---|---|
-| Notch / top-bar overlay | Notch area on notch Macs, top-center bar on others |
-| Settings | Hook install/uninstall, usage dashboard |
-| Notification mode | Auto-height panel for permission requests and session events |
-| Notification sounds | Configurable system sounds, mute toggle |
-| i18n | English, Simplified Chinese |
-| Session discovery | Auto-discover from local transcripts, persist across launches |
+| Notch / top-bar overlay | Separate MacBook notch & external top-bar profiles, with independent closed width (`-24..+24 pt`) and height (`-8..+12 pt`) offsets |
+| Settings | 16-agent setup & health checks, Usage dashboard, Watch/Bark push, Display, Appearance, Sound, Shortcuts, Labs, About |
+| Notification & approval UX | Auto-height Markdown/code-highlighted cards, bulk Approve/Deny All, ExitPlanMode feedback & interrupt deny, completion quick-reply |
+| Subagent nesting | Collapsible child subagent rows under parent sessions with live counter badge and silent-by-default subagent completions |
+| Usage & cost analytics | Menu bar live quota popover + 14-day local JSONL token/USD spend dashboard (`Claude` & `Codex`) and closed-island quota threshold alerts |
+| Local dev ports & workspace tools | Live workspace port detection (`localhost` open / stop process), multi-directory config branches, Hosted IDE observe-only rules |
+| Keyboard & Shortcuts | Customizable global toggle (`⌃⌥Space`), in-panel keyboard navigation (`↑`/`↓`/`Tab`/`1–9`/`⏎`/`Esc`), hold `⌥` for keycap hints |
+| Smart quiet & reminders | Quiet hours, auto-silence on screen lock/share, idle auto-cleanup (`30m–24h` / `Never`), unresolved attention reminders, encrypted Bark mobile push |
+| SSH Remote (Beta) | Saved SSH host profiles, `~/.ssh/config` import, one-click `ssh -R` tunnel & deploy commands, remote SSH preflight check |
+| Notification sounds | Built-in Warm Pixel Ox theme + configurable system sounds, mute toggle, quiet hours |
+| i18n | English, Simplified Chinese (`简体中文`), Traditional Chinese (`繁體中文`) |
+| Session discovery | Low-latency file watchers (`DispatchSource`), local persistence, idle cleanup synchronized with discovery |
 | Auto-update | Sparkle-based automatic updates |
 | Signed & notarized | DMG packaging with Apple notarization |
 
 </details>
+
+## What's New Recently
+
+- **Subagent Nesting & Low-Latency Watchers** — Child subagents (Claude & Antigravity) collapse beneath their parent session with a live count badge and stay quiet on completion unless opted in under Labs; `AntigravityStatusMonitor`, `HookConfigWatcher`, and `CodexRolloutWatcher` provide responsive file-event tracking without tight polling.
+- **Approvals, Keyboard Control & Labs** — Added bulk `Approve All` / `Deny All`, `ExitPlanMode` cards with revision feedback (`Deny & Feedback`), `Deny & Interrupt`, global shortcut hotkey (`⌃⌥Space`), full panel keyboard navigation (`⌥` hints), and Labs toggles (frosted translucent surface, plan auto-mode, subagent defaults).
+- **Notifications, Quiet Scenes & Bark Push** — Added screen lock/share auto-silence, Quiet Hours, follow-up attention reminders, configurable idle session auto-cleanup synced across discovery/app-server, plus away-from-Mac encrypted Bark mobile push (`AES-256-GCM`).
+- **16-Agent Diagnostics, Local Ports & Hosted IDEs** — Added unified health diagnostics across all 16 integrations, Codex `config.toml` trust check, rate-limited hook overwrite recovery, multi-directory config branches (`Claude`, `Codex`, `Grok`, `Kimi`), Hosted IDE rules (e.g. observe-only in `Cursor`/`Antigravity`), and live dev server port pills per session.
+- **Usage Dashboard, Code Highlighting, Offsets & SSH Remote** — Added macOS `MenuBarExtra` quota monitor, 14-day local JSONL token/cost dashboard, quota alert indicator on the collapsed island, Markdown code-block syntax highlighting + copy bar, per-display closed width/height offset sliders, live Accessibility permission + Precision Jump guide, and SSH Remote profiles with `~/.ssh/config` import & preflight checks.
 
 ## Quick Start
 
@@ -322,6 +336,8 @@ Developers who already live in the terminal and want a better way to work with c
   swift run OpenIslandSetup installZcode    # write managed events into ~/.zcode/cli/config.json
   swift run OpenIslandSetup statusZcode     # report whether managed hooks are present
   swift run OpenIslandSetup uninstallZcode  # remove managed entries, preserve user-authored hooks
+  ```
+
 - **Hermes Agent** — Hook-based integration via the `hooks:` block in `~/.hermes/config.yaml` (Hermes Agent CLI / gateway). Hermes runs shell hooks as subprocesses (`shlex.split`, `shell=False`) with a JSON payload on stdin. Open Island uses a dedicated `--source hermes` path for decode + lifecycle mapping: session visibility, turn completion cards from `post_llm_call` (`extra.user_message` / `extra.assistant_response`), and human-in-the-loop interception — a `pre_tool_call` on the `clarify` tool surfaces the question card (`.waitingForAnswer`) and `pre_approval_request` surfaces the approval card (`.waitingForApproval`). Managed install appends one entry per supported event and preserves user-authored hooks (with a per-`(event, command)` first-use consent, or `hooks_auto_accept: true`). Non-TTY runs (gateway, cron, CI) cannot show that consent prompt, so freshly installed hooks stay unregistered there until they are allowlisted — approve once from an interactive CLI, or set `hooks_auto_accept: true` (`HERMES_ACCEPT_HOOKS=1` / `--accept-hooks` work too). Fire-and-forget: the hook never writes to stdout. Manage installation from the Settings window, or via CLI:
 
   ```sh
@@ -329,6 +345,8 @@ Developers who already live in the terminal and want a better way to work with c
   swift run OpenIslandSetup statusHermes     # report whether managed hooks are present
   swift run OpenIslandSetup uninstallHermes  # remove managed entries, preserve user-authored hooks
   ```
+
+- **Antigravity** — Hook-based integration via `~/.gemini/config/hooks.json` (`"open-island"` entry) combined with `AntigravityStatusMonitor` (`~/.gemini/antigravity/conversation_summaries.db` and `brain/<id>/.system_generated/logs/transcript.jsonl` watchers) for Antigravity Desktop/IDE and `agy` CLI. Tracks parent and nested child subagent sessions (`parentConversationID`), extracts completed replies cleanly without stalling or reopening finished turns, and supports app/terminal jump-back.
 
 ### Terminal Support
 
@@ -340,18 +358,21 @@ Developers who already live in the terminal and want a better way to work with c
 
 ### UI & Display
 
-- **Notch overlay** — On Macs with a built-in notch, the island sits in the notch area; on external displays or non-notch Macs, it falls back to a compact top-center bar
-- **Settings** — Hook install/uninstall, Codex/Claude usage dashboard, General, Display, Sound, Shortcuts, Lab (advanced), About
-- **Notification mode** — Auto-height notification panel for permission requests and session events
-- **Notification sounds** — Configurable system sounds (default: Bottle) with mute toggle
-- **i18n** — English and Simplified Chinese
+- **Notch overlay** — Independent appearance & geometry profiles for built-in MacBook notch displays and external top-bar displays, including collapsed width (`-24..+24 pt`) and height (`-8..+12 pt`) fine-tuning offsets
+- **Settings** — Setup (16-agent diagnostics, multi-directory branches, Hosted IDE rules, Accessibility Precision Jump guide, SSH Remote profiles & preflight), Usage (14-day token/cost dashboard & quota alerts), Watch & Bark push, General, Display, Appearance, Sound, Shortcuts, Labs, About
+- **Menu bar & Usage** — Live `MenuBarExtra` quota popover and collapsed-island quota warning indicator (`≥ 70%` / `80%` / `90%`)
+- **Notification & Code Cards** — Auto-height Markdown cards with language-badged syntax-highlighted fenced code blocks, copy button, bulk `Approve All` / `Deny All`, `ExitPlanMode` revision feedback, and interrupt deny
+- **Notification sounds** — Built-in Warm Pixel Ox theme (default) alongside configurable system sounds, mute toggle, and Quiet Hours
+- **i18n** — English, Simplified Chinese (`简体中文`), and Traditional Chinese (`繁體中文`)
 
 ### Session Management
 
-- Live session visibility with expandable detail rows
-- Session state reducer (`SessionState.apply`) as single source of truth
-- Automatic session discovery from local transcript files and cache
-- Process discovery via `ps`/`lsof` for active agent matching
+- Collapsible child subagents under parent sessions with silent-by-default subagent completion and badge counter
+- Session state reducer (`SessionState.apply`) as single source of truth with synchronized idle session auto-cleanup (`30m–24h` / `Never`) across monitoring, discovery, and `codex app-server`
+- Low-latency file-event watchers (`DispatchSource` + WAL/rollout monitoring) with automatic local transcript persistence
+- Process discovery via `ps`/`lsof` for active agent matching and workspace local dev server port controls (`localhost` open / terminate)
+- Encrypted away-from-Mac mobile push via Bark (`AES-256-GCM`) and configurable quiet scenes (screen lock / screen sharing)
+- Global toggle hotkey (`⌃⌥Space`), in-panel keyboard navigation (`↑`/`↓`/`Tab`/`1–9`/`⏎`/`Esc`), and `⌥` keycap hints overlay
 
 ### Architecture
 
@@ -396,6 +417,10 @@ swift run OpenIslandSetup uninstall
 #### Connect Claude Code
 
 Claude usage setup is available from the app's Settings window and remains opt-in. The bridge writes a managed `statusLine.command` to `~/.open-island/bin/open-island-statusline`, caches `rate_limits` into `/tmp/open-island-rl.json`, and refuses to overwrite an existing custom status line automatically.
+
+#### Connect Remote SSH Sessions (Beta)
+
+Manage SSH host profiles or import hosts from `~/.ssh/config` in **Settings → Setup → Remote**, copy the tailored `ssh -R` / `~/.ssh/config` forwarding snippet, deploy the lightweight Python hook client with `./scripts/remote-setup.sh [--source claude|codex|all] [-p|--port <port>] [-i|--identity <path>] [--socket <path>] user@host`, and verify `python3`, forwarded socket, and `StreamLocalBindUnlink` readiness with the built-in **Test SSH Preflight** check. See [docs/ssh-setup.md](docs/ssh-setup.md).
 
 ### Repository Map
 
