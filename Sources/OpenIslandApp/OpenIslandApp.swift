@@ -109,6 +109,155 @@ struct OpenIslandApp: App {
                 .keyboardShortcut(",", modifiers: .command)
             }
         }
+
+        MenuBarExtra(
+            isInserted: Binding(
+                get: { appDelegate.model.showMenuBarUsageItem },
+                set: { appDelegate.model.showMenuBarUsageItem = $0 }
+            )
+        ) {
+            MenuBarUsagePopover(model: appDelegate.model)
+        } label: {
+            MenuBarUsageLabel(model: appDelegate.model)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+private struct MenuBarUsageLabel: View {
+    var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: model.isUsageWarningTriggered ? "exclamationmark.triangle.fill" : "gauge.with.dots.needle.67percent")
+            if !model.menuBarUsageSummaryText.isEmpty {
+                Text(model.menuBarUsageSummaryText)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            }
+        }
+    }
+}
+
+private struct MenuBarUsagePopover: View {
+    var model: AppModel
+
+    private var lang: LanguageManager { model.lang }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(lang.t("menubar.title"))
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer()
+                Button {
+                    model.refreshAllUsage()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(.plain)
+                .help(lang.t("menubar.refresh"))
+            }
+
+            Divider()
+
+            if let claude = model.claudeUsageSnapshot, !claude.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Claude Code")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                    if let fiveHour = claude.fiveHour {
+                        quotaMeterRow(label: "5h", percentage: fiveHour.usedPercentage)
+                    }
+                    if let sevenDay = claude.sevenDay {
+                        quotaMeterRow(label: "7d", percentage: sevenDay.usedPercentage)
+                    }
+                }
+            }
+
+            if model.showCodexUsage, let codex = model.codexUsageSnapshot, !codex.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack {
+                        Text("Codex")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        if let plan = codex.planType {
+                            Text(plan)
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    ForEach(codex.windows) { window in
+                        quotaMeterRow(label: window.label, percentage: window.usedPercentage)
+                    }
+                }
+            }
+
+            if let analytics = model.usageAnalyticsSnapshot {
+                Divider()
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("usage.dashboard.windowTotal", analytics.windowDays))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Text(UsageFormatting.tokenCount(analytics.total.totalTokens))
+                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    }
+                    Spacer()
+                    Text(UsageFormatting.currencyUSD(analytics.total.estimatedCostUSD))
+                        .font(.system(size: 12, weight: .bold, design: .monospaced))
+                        .foregroundStyle(.teal)
+                }
+            }
+
+            Divider()
+
+            VStack(spacing: 4) {
+                popoverActionButton(lang.t("menubar.toggleIsland"), systemImage: "macwindow") {
+                    model.toggleOverlay()
+                }
+                popoverActionButton(lang.t("menubar.openDashboard"), systemImage: "chart.bar.xaxis") {
+                    model.showUsageDashboard()
+                }
+                popoverActionButton(lang.t("settings.about.quitApp"), systemImage: "power", role: .destructive) {
+                    model.quitApplication()
+                }
+            }
+        }
+        .padding(12)
+        .frame(width: 260)
+    }
+
+    private func quotaMeterRow(label: String, percentage: Double) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .frame(width: 28, alignment: .leading)
+            ProgressView(value: min(100, max(0, percentage)), total: 100)
+                .tint(percentage >= 90 ? .red : (percentage >= 70 ? .orange : .green))
+            Text("\(Int(percentage.rounded()))%")
+                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .frame(width: 36, alignment: .trailing)
+        }
+    }
+
+    private func popoverActionButton(
+        _ title: String,
+        systemImage: String,
+        role: ButtonRole? = nil,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role, action: action) {
+            HStack {
+                Label(title, systemImage: systemImage)
+                    .font(.system(size: 12))
+                Spacer()
+            }
+            .contentShape(Rectangle())
+            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+        }
+        .buttonStyle(.plain)
     }
 }
 

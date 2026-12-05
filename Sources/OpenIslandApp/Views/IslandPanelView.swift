@@ -297,7 +297,8 @@ struct IslandPanelView: View {
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
             minWidth: 70,
             background: model.islandBackgroundStyle.color,
-            translucent: model.translucentIslandSurface && layout == .external
+            translucent: model.translucentIslandSurface && layout == .external,
+            usageAlertPercentage: model.isUsageWarningTriggered ? model.highestUsagePercentage : nil
         )
     }
 
@@ -1175,39 +1176,52 @@ struct IslandPanelView: View {
         let windows = layout.showsAllWindows
             ? provider.windows
             : (provider.peakWindow.map { [$0] } ?? [])
+        let threshold = model.usageWarningThresholdPercent
+        let isAboveAlert = threshold > 0 && provider.peakUsedPercentage >= Double(threshold)
+        let strokeColor: Color = isAboveAlert
+            ? (provider.peakUsedPercentage >= 90 ? .red.opacity(0.65) : .orange.opacity(0.6))
+            : .white.opacity(0.06)
+        let fillColor: Color = isAboveAlert
+            ? (provider.peakUsedPercentage >= 90 ? .red.opacity(0.12) : .orange.opacity(0.10))
+            : .white.opacity(0.055)
 
-        return HStack(spacing: 6) {
-            Text(layout.usesShortTitle ? provider.shortTitle : provider.title)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.74))
+        return Button {
+            model.showUsageDashboard()
+        } label: {
+            HStack(spacing: 6) {
+                Text(layout.usesShortTitle ? provider.shortTitle : provider.title)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.74))
 
-            ForEach(windows) { window in
-                HStack(spacing: 4) {
-                    Text(window.label)
-                        .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.42))
+                ForEach(windows) { window in
+                    HStack(spacing: 4) {
+                        Text(window.label)
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.white.opacity(0.42))
 
-                    Text("\(window.roundedUsedPercentage)%")
-                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
-                        .foregroundStyle(usageColor(for: window.usedPercentage))
+                        Text("\(window.roundedUsedPercentage)%")
+                            .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(usageColor(for: window.usedPercentage))
 
-                    if layout.showsRemaining,
-                       let resetsAt = window.resetsAt,
-                       let remaining = remainingDurationString(until: resetsAt) {
-                        Text("· \(remaining)")
-                            .font(.system(size: 10, weight: .medium, design: .monospaced))
-                            .foregroundStyle(.white.opacity(0.34))
+                        if layout.showsRemaining,
+                           let resetsAt = window.resetsAt,
+                           let remaining = remainingDurationString(until: resetsAt) {
+                            Text("· \(remaining)")
+                                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.34))
+                        }
                     }
                 }
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(fillColor, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(strokeColor, lineWidth: 1)
+            )
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(.white.opacity(0.055), in: Capsule())
-        .overlay(
-            Capsule()
-                .strokeBorder(.white.opacity(0.06), lineWidth: 1)
-        )
+        .buttonStyle(.plain)
         .help(usageHelpText(for: provider))
     }
 

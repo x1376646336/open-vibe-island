@@ -7,6 +7,7 @@
 "settings.tab.general" = "通用";
 "settings.tab.display" = "显示";
 "settings.tab.sound" = "声音";
+"settings.tab.usage" = "用量统计";
 "settings.tab.watch" = "Watch 与 Bark";
 "settings.tab.shortcuts" = "快捷键";
 "settings.tab.lab" = "实验室";
@@ -231,6 +232,29 @@
 "setup.hostedApps.add" = "添加";
 "ports.openTooltip" = "在浏览器打开 http://localhost:%lld（%@）";
 "ports.stopTooltip" = "向 %@（PID %d）发送 SIGTERM 停止监听";
+
+/* Usage & Menu Bar */
+"menubar.title" = "代理配额与费用";
+"menubar.refresh" = "刷新配额与日志";
+"menubar.toggleIsland" = "展开 / 收起灵动岛";
+"menubar.openDashboard" = "打开用量仪表盘…";
+"usage.liveQuotas.section" = "实时额度配额";
+"usage.liveQuotas.claudeMissing" = "暂未读取到 Claude 限额缓存，请先在「配置」中安装 Usage Bridge。";
+"usage.liveQuotas.codexMissing" = "暂未在 Codex rollout 中检测到 token_count 快照。";
+"usage.actions.refresh" = "立即刷新";
+"usage.alerts.section" = "菜单栏常驻与配额预警";
+"usage.alerts.menuBarItem" = "在顶部菜单栏显示配额图标";
+"usage.alerts.showCodex" = "包含 Codex 用量与速率限制";
+"usage.alerts.threshold" = "配额预警阈值";
+"usage.alerts.closedIslandIndicator" = "超出阈值时在收起态灵动岛高亮提示";
+"usage.dashboard.section" = "近 14 天本机 Token 与估算费用";
+"usage.dashboard.windowTotal" = "近 %lld 天";
+"usage.dashboard.totalTokens" = "Token 总计";
+"usage.dashboard.estimatedSpend" = "估算费用（离线费率表）";
+"usage.dashboard.dailyActivity" = "每日活跃统计（%lld 天）";
+"usage.dashboard.filesScanned" = "已扫描 %lld 份日志";
+"usage.dashboard.empty" = "当前统计窗口内暂未扫描到 Claude 或 Codex Token 记录。";
+"usage.dashboard.scanning" = "正在扫描本机 JSONL 日志…";
 
 /* Settings - Shortcuts */
 "settings.shortcuts.globalSection" = "全局快捷键";

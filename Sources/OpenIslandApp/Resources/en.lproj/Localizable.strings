@@ -7,6 +7,7 @@
 "settings.tab.general" = "General";
 "settings.tab.display" = "Display";
 "settings.tab.sound" = "Sound";
+"settings.tab.usage" = "Usage";
 "settings.tab.watch" = "Watch & Bark";
 "settings.tab.shortcuts" = "Shortcuts";
 "settings.tab.lab" = "Lab";
@@ -231,6 +232,29 @@
 "setup.hostedApps.add" = "Add";
 "ports.openTooltip" = "Open http://localhost:%lld in browser (%@)";
 "ports.stopTooltip" = "Stop %@ (PID %d via SIGTERM)";
+
+/* Usage & Menu Bar */
+"menubar.title" = "Agent Quotas & Cost";
+"menubar.refresh" = "Refresh Quotas & Logs";
+"menubar.toggleIsland" = "Toggle Island";
+"menubar.openDashboard" = "Open Usage Dashboard…";
+"usage.liveQuotas.section" = "Live Rate Limits";
+"usage.liveQuotas.claudeMissing" = "No Claude rate-limit cache found yet. Install Claude Usage Bridge under Setup.";
+"usage.liveQuotas.codexMissing" = "No Codex token_count snapshots found yet.";
+"usage.actions.refresh" = "Refresh Now";
+"usage.alerts.section" = "Menu Bar & Quota Alerts";
+"usage.alerts.menuBarItem" = "Show Quota Item in Menu Bar";
+"usage.alerts.showCodex" = "Include Codex Usage & Rate Limits";
+"usage.alerts.threshold" = "Warning Alert Threshold";
+"usage.alerts.closedIslandIndicator" = "Highlight Closed Island When Above Threshold";
+"usage.dashboard.section" = "14-Day Local Token & Cost Estimate";
+"usage.dashboard.windowTotal" = "Last %lld Days";
+"usage.dashboard.totalTokens" = "Total Tokens";
+"usage.dashboard.estimatedSpend" = "Estimated Spend (Offline Rates)";
+"usage.dashboard.dailyActivity" = "Daily Activity (%lldd)";
+"usage.dashboard.filesScanned" = "%lld logs scanned";
+"usage.dashboard.empty" = "No recent Claude or Codex token records found in this window.";
+"usage.dashboard.scanning" = "Scanning local JSONL transcripts…";
 
 /* Settings - Shortcuts */
 "settings.shortcuts.globalSection" = "Global Hotkey";

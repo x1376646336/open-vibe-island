@@ -10,6 +10,7 @@ extension Notification.Name {
     /// user to the right place without `SettingsView`'s `@State` having
     /// to leak into `AppModel`.
     static let openIslandSelectSetupTab = Notification.Name("openIslandSelectSetupTab")
+    static let openIslandSelectUsageTab = Notification.Name("openIslandSelectUsageTab")
 }
 
 @MainActor
@@ -39,6 +40,9 @@ final class AppModel {
     private static let labsExpandSubagentsDefaultsKey = "labs.expandSubagentsByDefault"
     private static let labsPreferAutoPlanDefaultsKey = "labs.preferAutoModeForPlanApproval"
     private static let labsTranslucentSurfaceDefaultsKey = "labs.translucentIslandSurface"
+    private static let usageWarningThresholdDefaultsKey = "usage.warning.thresholdPercent"
+    private static let usageWarningClosedIslandDefaultsKey = "usage.warning.closedIsland"
+    private static let showMenuBarUsageDefaultsKey = "app.showMenuBarUsage"
     private static let legacyIslandSessionStateIndicatorDefaultsKey = "appearance.island.v8.stateIndicator"
     private static let legacyIslandSessionGroupDefaultsKey = "appearance.island.v8.sessionGroup"
     private static let legacyIslandSessionSortDefaultsKey = "appearance.island.v8.sessionSort"
@@ -111,6 +115,16 @@ final class AppModel {
     var claudeStatusLineStatus: ClaudeStatusLineInstallationStatus? { hooks.claudeStatusLineStatus }
     var claudeUsageSnapshot: ClaudeUsageSnapshot? { hooks.claudeUsageSnapshot }
     var codexUsageSnapshot: CodexUsageSnapshot? { hooks.codexUsageSnapshot }
+    var usageAnalyticsSnapshot: UsageAnalyticsSnapshot? { hooks.usageAnalyticsSnapshot }
+    var isScanningUsageAnalytics: Bool { hooks.isScanningUsageAnalytics }
+    func refreshUsageAnalytics() { hooks.refreshUsageAnalytics() }
+    func refreshAllUsage() {
+        hooks.refreshClaudeUsageState()
+        if showCodexUsage {
+            hooks.refreshCodexUsageState()
+        }
+        hooks.refreshUsageAnalytics()
+    }
     var hooksBinaryURL: URL? { hooks.hooksBinaryURL }
     var codexHooksInstalled: Bool { hooks.codexHooksInstalled }
     var claudeHooksInstalled: Bool { hooks.claudeHooksInstalled }
@@ -440,6 +454,52 @@ final class AppModel {
             overlay.revealClosedIslandModelChange()
             refreshOverlayPlacementIfVisible()
         }
+    }
+    var usageWarningThresholdPercent: Int = 80 {
+        didSet {
+            guard hasFinishedInit, usageWarningThresholdPercent != oldValue else { return }
+            UserDefaults.standard.set(usageWarningThresholdPercent, forKey: Self.usageWarningThresholdDefaultsKey)
+            overlay.revealClosedIslandModelChange()
+            refreshOverlayPlacementIfVisible()
+        }
+    }
+    var showUsageWarningOnClosedIsland: Bool = true {
+        didSet {
+            guard hasFinishedInit, showUsageWarningOnClosedIsland != oldValue else { return }
+            UserDefaults.standard.set(showUsageWarningOnClosedIsland, forKey: Self.usageWarningClosedIslandDefaultsKey)
+            overlay.revealClosedIslandModelChange()
+        }
+    }
+    var showMenuBarUsageItem: Bool = true {
+        didSet {
+            guard hasFinishedInit, showMenuBarUsageItem != oldValue else { return }
+            UserDefaults.standard.set(showMenuBarUsageItem, forKey: Self.showMenuBarUsageDefaultsKey)
+        }
+    }
+
+    var highestUsagePercentage: Double? {
+        UsageQuotaWarningEvaluator.highestPercentage(
+            claude: claudeUsageSnapshot,
+            codex: codexUsageSnapshot,
+            includeCodex: showCodexUsage
+        )
+    }
+
+    var isUsageWarningTriggered: Bool {
+        showUsageWarningOnClosedIsland && UsageQuotaWarningEvaluator.isWarningTriggered(
+            highestPercentage: highestUsagePercentage,
+            thresholdPercent: usageWarningThresholdPercent
+        )
+    }
+
+    var menuBarUsageSummaryText: String {
+        if let fiveHour = claudeUsageSnapshot?.fiveHour {
+            return "\(fiveHour.roundedUsedPercentage)%"
+        }
+        if showCodexUsage, let firstCodex = codexUsageSnapshot?.windows.first {
+            return "\(firstCodex.roundedUsedPercentage)%"
+        }
+        return ""
     }
     var isOptionKeyPressed: Bool = false
     var hasUsedKeyboardNavigation: Bool = false
@@ -951,6 +1011,9 @@ final class AppModel {
             Self.labsExpandSubagentsDefaultsKey: false,
             Self.labsPreferAutoPlanDefaultsKey: false,
             Self.labsTranslucentSurfaceDefaultsKey: false,
+            Self.usageWarningThresholdDefaultsKey: 80,
+            Self.usageWarningClosedIslandDefaultsKey: true,
+            Self.showMenuBarUsageDefaultsKey: true,
         ])
         isSoundMuted = UserDefaults.standard.bool(forKey: Self.soundMutedDefaultsKey)
         NotificationSoundService.applyDefaultThemeMigrationIfNeeded()
@@ -981,6 +1044,9 @@ final class AppModel {
         expandSubagentsByDefault = UserDefaults.standard.bool(forKey: Self.labsExpandSubagentsDefaultsKey)
         preferAutoModeForPlanApproval = UserDefaults.standard.bool(forKey: Self.labsPreferAutoPlanDefaultsKey)
         translucentIslandSurface = UserDefaults.standard.bool(forKey: Self.labsTranslucentSurfaceDefaultsKey)
+        usageWarningThresholdPercent = UserDefaults.standard.integer(forKey: Self.usageWarningThresholdDefaultsKey)
+        showUsageWarningOnClosedIsland = UserDefaults.standard.bool(forKey: Self.usageWarningClosedIslandDefaultsKey)
+        showMenuBarUsageItem = UserDefaults.standard.bool(forKey: Self.showMenuBarUsageDefaultsKey)
         if hasCustomGlobalHotKeyRegistrar {
             syncGlobalShortcutRegistration()
         }
@@ -1559,6 +1625,7 @@ final class AppModel {
                 hooks.refreshCodexUsageState()
                 hooks.startCodexUsageMonitoringIfNeeded()
             }
+            hooks.refreshUsageAnalytics()
             updateChecker.startIfNeeded()
 
         } else {
@@ -1956,6 +2023,11 @@ final class AppModel {
     func showOnboarding() {
         showSettings()
         NotificationCenter.default.post(name: .openIslandSelectSetupTab, object: nil)
+    }
+
+    func showUsageDashboard() {
+        showSettings()
+        NotificationCenter.default.post(name: .openIslandSelectUsageTab, object: nil)
     }
 
     func toggleSoundMuted() {
@@ -2784,7 +2856,7 @@ final class AppModel {
             .map { "\($0.id)|\($0.phase.rawValue)|\($0.isProcessAlive)|\($0.isSessionEnded)|\($0.currentToolName ?? "")" }
             .sorted()
             .joined(separator: "\n")
-        let signature = "\(currentClosedMode)|\(surfacedSessions.count)|\(islandClosedLabel() ?? "")\n\(sessionSignatures)"
+        let signature = "\(currentClosedMode)|\(surfacedSessions.count)|\(islandClosedLabel() ?? "")|\(isUsageWarningTriggered)\n\(sessionSignatures)"
         guard signature != renderedPhaseSignature else { return }
         renderedPhaseSignature = signature
         closedIslandRevealTask?.cancel()

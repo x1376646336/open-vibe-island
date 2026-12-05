@@ -288,6 +288,9 @@ struct V6ClosedPill: View {
     /// Experimental frosted translucency tint overlay.
     var translucent: Bool = false
 
+    /// Non-nil when quota threshold warning is active (>= configured % threshold).
+    var usageAlertPercentage: Double? = nil
+
     var body: some View {
         switch layout {
         case .external: externalBody
@@ -374,8 +377,24 @@ struct V6ClosedPill: View {
                     V6RightSlotView(content: rightSlot)
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
+
+                if let alertPct = usageAlertPercentage {
+                    Circle()
+                        .fill(alertPct >= 90 ? Color.red : Color.orange)
+                        .frame(width: 6, height: 6)
+                        .padding(.leading, 5)
+                }
             }
             .padding(.horizontal, pad)
+        }
+        .overlay {
+            if let alertPct = usageAlertPercentage {
+                V6ClosedPillShape()
+                    .stroke(
+                        (alertPct >= 90 ? Color.red : Color.orange).opacity(0.65),
+                        lineWidth: 1.2
+                    )
+            }
         }
         .frame(width: resolvedWidth, height: height)
         .animation(
@@ -385,6 +404,7 @@ struct V6ClosedPill: View {
                 AnyHashable(rightSlot.map(RightSlotKey.init) ?? .none),
                 AnyHashable(mode),
                 AnyHashable(indicatorStyle),
+                AnyHashable(usageAlertPercentage != nil),
             ])
         )
     }
@@ -417,6 +437,14 @@ struct V6ClosedPill: View {
                         .frame(width: Self.macbookWingBodyWidth, height: height)
                         .padding(.trailing, Self.macbookTopCornerRadius)
                 }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if let alertPct = usageAlertPercentage {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(alertPct >= 90 ? Color.red : Color.orange)
+                    .frame(width: 3, height: max(10, height - 12))
+                    .padding(.trailing, 3)
             }
         }
         .frame(width: resolvedWidth, height: resolvedHeight)

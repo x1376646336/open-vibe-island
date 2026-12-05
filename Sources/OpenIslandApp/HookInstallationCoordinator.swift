@@ -90,6 +90,8 @@ final class HookInstallationCoordinator {
     var claudeStatusLineStatus: ClaudeStatusLineInstallationStatus?
     var claudeUsageSnapshot: ClaudeUsageSnapshot?
     var codexUsageSnapshot: CodexUsageSnapshot?
+    var usageAnalyticsSnapshot: UsageAnalyticsSnapshot?
+    var isScanningUsageAnalytics = false
     var hooksBinaryURL: URL?
     var isCodexSetupBusy = false
     var isClaudeHookSetupBusy = false
@@ -1483,17 +1485,40 @@ final class HookInstallationCoordinator {
     }
 
     func refreshCodexUsageState() {
+        let sessionsRoot = resolvedCodexDirectory.appendingPathComponent("sessions", isDirectory: true)
         Task { [weak self] in
             guard let self else { return }
 
             do {
                 let snapshot = try await Task.detached(priority: .utility) {
-                    try CodexUsageLoader.load()
+                    try CodexUsageLoader.load(fromRootURL: sessionsRoot)
                 }.value
                 self.codexUsageSnapshot = snapshot
             } catch {
                 self.onStatusMessage?("Failed to read Codex usage state: \(error.localizedDescription)")
             }
+        }
+    }
+
+    func refreshUsageAnalytics(windowDays: Int = 14) {
+        guard !isScanningUsageAnalytics else { return }
+        isScanningUsageAnalytics = true
+        let claudeRoots = AgentConfigDirectories.allDirectories(for: .claude, homeDirectory: homeDirectoryURL)
+            .map { $0.appendingPathComponent("projects", isDirectory: true) }
+        let codexRoots = AgentConfigDirectories.allDirectories(for: .codex, homeDirectory: homeDirectoryURL)
+            .map { $0.appendingPathComponent("sessions", isDirectory: true) }
+
+        Task { [weak self] in
+            let snapshot = await Task.detached(priority: .utility) {
+                LocalUsageAnalyticsScanner.scan(
+                    claudeProjectsRoots: claudeRoots,
+                    codexSessionsRoots: codexRoots,
+                    windowDays: windowDays
+                )
+            }.value
+            guard let self else { return }
+            self.usageAnalyticsSnapshot = snapshot
+            self.isScanningUsageAnalytics = false
         }
     }
 

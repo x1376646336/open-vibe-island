@@ -10,6 +10,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case display
     case sound
     case appearance
+    case usage
     case watch
     case shortcuts
     case lab
@@ -24,6 +25,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: lang.t("settings.tab.appearance")
         case .display:    lang.t("settings.tab.display")
         case .sound:      lang.t("settings.tab.sound")
+        case .usage:      lang.t("settings.tab.usage")
         case .watch:      lang.t("settings.tab.watch")
         case .shortcuts:  lang.t("settings.tab.shortcuts")
         case .lab:        lang.t("settings.tab.lab")
@@ -38,6 +40,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: "paintbrush.fill"
         case .display:    "textformat.size"
         case .sound:      "speaker.wave.2.fill"
+        case .usage:      "chart.bar.xaxis"
         case .watch:      "applewatch"
         case .shortcuts:  "keyboard.fill"
         case .lab:        "flask.fill"
@@ -52,6 +55,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: .purple
         case .display:    .blue
         case .sound:      .green
+        case .usage:      .teal
         case .watch:      .cyan
         case .shortcuts:  .gray
         case .lab:        .pink
@@ -61,7 +65,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
 
     var section: SettingsSection {
         switch self {
-        case .general, .setup, .display, .sound, .appearance, .watch: .system
+        case .general, .setup, .display, .sound, .appearance, .usage, .watch: .system
         case .shortcuts, .lab:                                        .advanced
         case .about:                                                  .app
         }
@@ -106,6 +110,9 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .openIslandSelectSetupTab)) { _ in
             selectedTab = .setup
         }
+        .onReceive(NotificationCenter.default.publisher(for: .openIslandSelectUsageTab)) { _ in
+            selectedTab = .usage
+        }
     }
 
     // MARK: Sidebar
@@ -142,6 +149,8 @@ struct SettingsView: View {
                 SetupSettingsPane(model: model)
             case .appearance:
                 AppearanceSettingsPane(model: model)
+            case .usage:
+                UsageSettingsPane(model: model)
             case .display:
                 DisplaySettingsPane(model: model)
             case .sound:
@@ -1751,6 +1760,255 @@ struct WatchSettingsPane: View {
                 .foregroundStyle(.orange)
                 .lineLimit(2)
         }
+    }
+}
+
+// MARK: - Usage & Cost Dashboard
+
+enum UsageFormatting {
+    static func tokenCount(_ count: Int) -> String {
+        if count >= 1_000_000 {
+            return String(format: "%.2fM", Double(count) / 1_000_000.0)
+        }
+        if count >= 1_000 {
+            return String(format: "%.1fK", Double(count) / 1_000.0)
+        }
+        return "\(count)"
+    }
+
+    static func currencyUSD(_ amount: Double) -> String {
+        if amount < 0.01 && amount > 0 {
+            return "<$0.01"
+        }
+        return String(format: "$%.2f", amount)
+    }
+}
+
+struct UsageSettingsPane: View {
+    var model: AppModel
+
+    private var lang: LanguageManager { model.lang }
+    private static let warningThresholds: [Int] = [0, 70, 80, 90]
+
+    var body: some View {
+        Form {
+            Section(lang.t("usage.liveQuotas.section")) {
+                if let claude = model.claudeUsageSnapshot, !claude.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Claude Code")
+                            .font(.system(size: 12.5, weight: .semibold))
+                        if let five = claude.fiveHour {
+                            usageQuotaBar(label: "5h", percentage: five.usedPercentage, resetsAt: five.resetsAt)
+                        }
+                        if let seven = claude.sevenDay {
+                            usageQuotaBar(label: "7d", percentage: seven.usedPercentage, resetsAt: seven.resetsAt)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } else {
+                    Text(lang.t("usage.liveQuotas.claudeMissing"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if model.showCodexUsage {
+                    if let codex = model.codexUsageSnapshot, !codex.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("Codex")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                if let plan = codex.planType {
+                                    Text(plan)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            ForEach(codex.windows) { window in
+                                usageQuotaBar(label: window.label, percentage: window.usedPercentage, resetsAt: window.resetsAt)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    } else {
+                        Text(lang.t("usage.liveQuotas.codexMissing"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                HStack {
+                    Button(lang.t("usage.actions.refresh")) {
+                        model.refreshAllUsage()
+                    }
+                    Spacer()
+                    if model.isScanningUsageAnalytics {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+            }
+
+            Section(lang.t("usage.alerts.section")) {
+                Toggle(lang.t("usage.alerts.menuBarItem"), isOn: Binding(
+                    get: { model.showMenuBarUsageItem },
+                    set: { model.showMenuBarUsageItem = $0 }
+                ))
+
+                Toggle(lang.t("usage.alerts.showCodex"), isOn: Binding(
+                    get: { model.showCodexUsage },
+                    set: { model.showCodexUsage = $0 }
+                ))
+
+                Picker(lang.t("usage.alerts.threshold"), selection: Binding(
+                    get: { model.usageWarningThresholdPercent },
+                    set: { model.usageWarningThresholdPercent = $0 }
+                )) {
+                    ForEach(Self.warningThresholds, id: \.self) { threshold in
+                        if threshold == 0 {
+                            Text(lang.t("settings.attentionReminder.off")).tag(0)
+                        } else {
+                            Text("\(threshold)%").tag(threshold)
+                        }
+                    }
+                }
+
+                if model.usageWarningThresholdPercent > 0 {
+                    Toggle(lang.t("usage.alerts.closedIslandIndicator"), isOn: Binding(
+                        get: { model.showUsageWarningOnClosedIsland },
+                        set: { model.showUsageWarningOnClosedIsland = $0 }
+                    ))
+                }
+            }
+
+            Section(lang.t("usage.dashboard.section")) {
+                if let snapshot = model.usageAnalyticsSnapshot {
+                    HStack(spacing: 12) {
+                        analyticsStatBox(
+                            title: lang.t("usage.dashboard.totalTokens"),
+                            value: UsageFormatting.tokenCount(snapshot.total.totalTokens),
+                            subtitle: "\(UsageFormatting.tokenCount(snapshot.total.inputTokens)) in · \(UsageFormatting.tokenCount(snapshot.total.outputTokens)) out",
+                            tint: .teal
+                        )
+                        analyticsStatBox(
+                            title: lang.t("usage.dashboard.estimatedSpend"),
+                            value: UsageFormatting.currencyUSD(snapshot.total.estimatedCostUSD),
+                            subtitle: "Claude \(UsageFormatting.currencyUSD(snapshot.claude.estimatedCostUSD)) · Codex \(UsageFormatting.currencyUSD(snapshot.codex.estimatedCostUSD))",
+                            tint: .orange
+                        )
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(lang.t("usage.dashboard.dailyActivity", snapshot.windowDays))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text(lang.t("usage.dashboard.filesScanned", snapshot.scannedFileCount))
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
+                        dailyActivityBars(snapshot)
+                    }
+                    .padding(.vertical, 4)
+
+                    if !snapshot.modelBreakdown.isEmpty {
+                        ForEach(snapshot.modelBreakdown.prefix(8)) { entry in
+                            HStack(spacing: 8) {
+                                Text(entry.provider == .claude ? "Claude" : "Codex")
+                                    .font(.caption2.monospaced())
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(
+                                        (entry.provider == .claude ? Color.orange : Color.blue).opacity(0.18),
+                                        in: Capsule()
+                                    )
+                                Text(entry.model)
+                                    .font(.caption.monospaced())
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(UsageFormatting.tokenCount(entry.totals.totalTokens))
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                                Text(UsageFormatting.currencyUSD(entry.totals.estimatedCostUSD))
+                                    .font(.caption.monospaced().bold())
+                                    .frame(width: 58, alignment: .trailing)
+                            }
+                        }
+                    } else {
+                        Text(lang.t("usage.dashboard.empty"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text(lang.t("usage.dashboard.scanning"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(lang.t("settings.tab.usage"))
+        .onAppear {
+            if model.usageAnalyticsSnapshot == nil {
+                model.refreshUsageAnalytics()
+            }
+        }
+    }
+
+    private func usageQuotaBar(label: String, percentage: Double, resetsAt: Date?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack {
+                Text(label)
+                    .font(.caption.monospaced().bold())
+                ProgressView(value: min(100, max(0, percentage)), total: 100)
+                    .tint(percentage >= 90 ? .red : (percentage >= 70 ? .orange : .green))
+                Text("\(Int(percentage.rounded()))%")
+                    .font(.caption.monospaced().bold())
+                    .frame(width: 38, alignment: .trailing)
+                if let resetsAt, resetsAt > .now {
+                    Text(resetsAt, style: .relative)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func analyticsStatBox(title: String, value: String, subtitle: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(size: 20, weight: .bold, design: .monospaced))
+                .foregroundStyle(tint)
+            Text(subtitle)
+                .font(.caption2.monospaced())
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func dailyActivityBars(_ snapshot: UsageAnalyticsSnapshot) -> some View {
+        let peak = max(1, snapshot.peakDailyTokens)
+        return HStack(alignment: .bottom, spacing: 4) {
+            ForEach(snapshot.dailyActivity) { day in
+                let ratio = CGFloat(day.totalTokens) / CGFloat(peak)
+                VStack(spacing: 3) {
+                    RoundedRectangle(cornerRadius: 3, style: .continuous)
+                        .fill(day.totalTokens == 0 ? Color.white.opacity(0.08) : Color.teal.opacity(0.35 + (0.65 * ratio)))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: max(4, 48 * ratio))
+                    Text(String(day.dayKey.suffix(2)))
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                }
+                .help("\(day.dayKey): \(UsageFormatting.tokenCount(day.totalTokens)) (\(UsageFormatting.currencyUSD(day.totalCostUSD)))")
+            }
+        }
+        .frame(height: 64, alignment: .bottom)
     }
 }
 
