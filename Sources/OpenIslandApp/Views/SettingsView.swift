@@ -518,6 +518,18 @@ struct SetupSettingsPane: View {
                 emptyStateBanner
             }
 
+            if !model.codexUntrustedEvents.isEmpty {
+                codexTrustBanner
+            }
+
+            if let restoredAgentName = model.hookWatcherRestoredMessage {
+                hookWatcherRestoredBanner(agentName: restoredAgentName)
+            }
+
+            if !model.rateLimitedHookAgents.isEmpty {
+                hookWatcherRateLimitedBanner
+            }
+
             claudeConfigDirectorySection
 
             Section(lang.t("setup.section.hooks")) {
@@ -1000,6 +1012,88 @@ struct SetupSettingsPane: View {
 
     private var hasRepairableIssues: Bool {
         model.healthReports.contains { !$0.repairableIssues.isEmpty }
+    }
+
+    @ViewBuilder
+    private var codexTrustBanner: some View {
+        Section {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.shield.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .frame(width: 28)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(lang.t("setup.codexTrust.title"))
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(lang.t("setup.codexTrust.message"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button(lang.t("setup.diagnostics.recheck")) {
+                            model.runHealthChecks()
+                        }
+                        .font(.caption)
+                    }
+                    .padding(.top, 2)
+                }
+
+                Spacer()
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func hookWatcherRestoredBanner(agentName: String) -> some View {
+        Section {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.triangle.2.circlepath.circle.fill")
+                    .foregroundStyle(.blue)
+                Text(lang.t("setup.hookWatcher.restored", agentName))
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                Button(lang.t("setup.hookWatcher.dismiss")) {
+                    model.dismissHookWatcherNotice()
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var hookWatcherRateLimitedBanner: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(lang.t("setup.hookWatcher.rateLimitedTitle"))
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(lang.t("setup.hookWatcher.rateLimitedMessage"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                ForEach(model.rateLimitedHookAgents, id: \.self) { agent in
+                    HStack {
+                        Text(agent.displayName)
+                            .font(.caption.weight(.medium))
+                        Spacer()
+                        Button(lang.t("setup.hookWatcher.retry")) {
+                            model.retryRateLimitedHookRepair(for: agent)
+                        }
+                        .font(.caption)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        }
     }
 
     @ViewBuilder

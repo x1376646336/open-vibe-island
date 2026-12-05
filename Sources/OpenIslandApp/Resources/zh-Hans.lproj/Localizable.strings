@@ -175,6 +175,13 @@
 "setup.diagnostics.recheck" = "重新检查";
 "setup.diagnostics.repair" = "修复 Hooks";
 "setup.diagnostics.allHealthy" = "所有 Hooks 运行正常。";
+"setup.codexTrust.title" = "Codex 需要信任 Open Island Hooks";
+"setup.codexTrust.message" = "已将 Hooks 写入 ~/.codex/hooks.json，但 Codex 尚未授权信任：\n• Codex CLI：运行 /hooks → 信任 Open Island\n• Codex Desktop：打开「设置 → Hooks」→ 信任 Open Island";
+"setup.hookWatcher.restored" = "检测到 %@ 的配置被其他工具修改，已自动恢复 Hooks。";
+"setup.hookWatcher.dismiss" = "忽略";
+"setup.hookWatcher.rateLimitedTitle" = "检测到外部工具反复覆盖 Hooks";
+"setup.hookWatcher.rateLimitedMessage" = "其他工具短时间内多次覆盖了 Open Island 的 Hooks，已暂停自动恢复。请检查 CC Switch 等配置管理工具后再重试。";
+"setup.hookWatcher.retry" = "重新修复";
 
 /* Settings - Placeholder */
 "settings.shortcuts.comingSoon" = "快捷键设置即将推出。";

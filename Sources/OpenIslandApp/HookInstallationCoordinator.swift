@@ -10,12 +10,54 @@ final class HookInstallationCoordinator {
 
     init(
         intentStore: AgentIntentStore = AgentIntentStore(),
+        codexHookInstallationManager: CodexHookInstallationManager = CodexHookInstallationManager(),
+        claudeDirectoryOverride: URL? = nil,
+        qoderHookInstallationManager: ClaudeHookInstallationManager = ClaudeHookInstallationManager(
+            claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qoder", isDirectory: true),
+            hookSource: "qoder"
+        ),
+        qwenCodeHookInstallationManager: ClaudeHookInstallationManager = ClaudeHookInstallationManager(
+            claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen", isDirectory: true),
+            hookSource: "qwen"
+        ),
+        factoryHookInstallationManager: ClaudeHookInstallationManager = ClaudeHookInstallationManager(
+            claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".factory", isDirectory: true),
+            hookSource: "factory"
+        ),
+        codebuddyHookInstallationManager: ClaudeHookInstallationManager = ClaudeHookInstallationManager(
+            claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codebuddy", isDirectory: true),
+            hookSource: "codebuddy"
+        ),
+        openCodePluginInstallationManager: OpenCodePluginInstallationManager = OpenCodePluginInstallationManager(),
+        cursorHookInstallationManager: CursorHookInstallationManager = CursorHookInstallationManager(),
+        geminiHookInstallationManager: GeminiHookInstallationManager = GeminiHookInstallationManager(),
+        kimiHookInstallationManager: KimiHookInstallationManager = KimiHookInstallationManager(),
+        grokHookInstallationManager: GrokHookInstallationManager = GrokHookInstallationManager(),
+        zcodeHookInstallationManager: ZCodeHookInstallationManager = ZCodeHookInstallationManager(),
+        hermesHookInstallationManager: HermesHookInstallationManager = HermesHookInstallationManager(),
+        antigravityHookInstallationManager: AntigravityHookInstallationManager = AntigravityHookInstallationManager(),
         piExtensionInstallationManager: PiExtensionInstallationManager = PiExtensionInstallationManager(agent: .pi),
-        ohMyPiExtensionInstallationManager: PiExtensionInstallationManager = PiExtensionInstallationManager(agent: .ohMyPi)
+        ohMyPiExtensionInstallationManager: PiExtensionInstallationManager = PiExtensionInstallationManager(agent: .ohMyPi),
+        homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
         self.intentStore = intentStore
+        self.codexHookInstallationManager = codexHookInstallationManager
+        self.claudeDirectoryOverride = claudeDirectoryOverride
+        self.qoderHookInstallationManager = qoderHookInstallationManager
+        self.qwenCodeHookInstallationManager = qwenCodeHookInstallationManager
+        self.factoryHookInstallationManager = factoryHookInstallationManager
+        self.codebuddyHookInstallationManager = codebuddyHookInstallationManager
+        self.openCodePluginInstallationManager = openCodePluginInstallationManager
+        self.cursorHookInstallationManager = cursorHookInstallationManager
+        self.geminiHookInstallationManager = geminiHookInstallationManager
+        self.kimiHookInstallationManager = kimiHookInstallationManager
+        self.grokHookInstallationManager = grokHookInstallationManager
+        self.zcodeHookInstallationManager = zcodeHookInstallationManager
+        self.hermesHookInstallationManager = hermesHookInstallationManager
+        self.antigravityHookInstallationManager = antigravityHookInstallationManager
         self.piExtensionInstallationManager = piExtensionInstallationManager
         self.ohMyPiExtensionInstallationManager = ohMyPiExtensionInstallationManager
+        self.homeDirectoryURL = homeDirectoryURL
     }
 
     var codexHookStatus: CodexHookInstallationStatus?
@@ -60,57 +102,52 @@ final class HookInstallationCoordinator {
     var onStatusMessage: ((String) -> Void)?
 
     @ObservationIgnored
-    private let codexHookInstallationManager = CodexHookInstallationManager()
+    private let codexHookInstallationManager: CodexHookInstallationManager
 
-    /// Computed so it always reflects the latest `ClaudeConfigDirectory` setting.
+    @ObservationIgnored
+    private let claudeDirectoryOverride: URL?
+
+    /// Computed so it always reflects the latest `ClaudeConfigDirectory` setting unless overridden in tests.
+    private var resolvedClaudeDirectory: URL {
+        claudeDirectoryOverride ?? ClaudeConfigDirectory.resolved()
+    }
+
     private var claudeHookInstallationManager: ClaudeHookInstallationManager {
-        ClaudeHookInstallationManager()
+        ClaudeHookInstallationManager(claudeDirectory: resolvedClaudeDirectory)
     }
 
     @ObservationIgnored
-    private let qoderHookInstallationManager = ClaudeHookInstallationManager(
-        claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qoder", isDirectory: true),
-        hookSource: "qoder"
-    )
+    private let qoderHookInstallationManager: ClaudeHookInstallationManager
 
     @ObservationIgnored
-    private let qwenCodeHookInstallationManager = ClaudeHookInstallationManager(
-        claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".qwen", isDirectory: true),
-        hookSource: "qwen"
-    )
+    private let qwenCodeHookInstallationManager: ClaudeHookInstallationManager
 
     @ObservationIgnored
-    private let factoryHookInstallationManager = ClaudeHookInstallationManager(
-        claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".factory", isDirectory: true),
-        hookSource: "factory"
-    )
+    private let factoryHookInstallationManager: ClaudeHookInstallationManager
 
     @ObservationIgnored
-    private let codebuddyHookInstallationManager = ClaudeHookInstallationManager(
-        claudeDirectory: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codebuddy", isDirectory: true),
-        hookSource: "codebuddy"
-    )
+    private let codebuddyHookInstallationManager: ClaudeHookInstallationManager
 
     @ObservationIgnored
-    private let openCodePluginInstallationManager = OpenCodePluginInstallationManager()
+    private let openCodePluginInstallationManager: OpenCodePluginInstallationManager
 
     @ObservationIgnored
-    private let cursorHookInstallationManager = CursorHookInstallationManager()
+    private let cursorHookInstallationManager: CursorHookInstallationManager
 
     @ObservationIgnored
-    private let geminiHookInstallationManager = GeminiHookInstallationManager()
+    private let geminiHookInstallationManager: GeminiHookInstallationManager
 
     @ObservationIgnored
-    private let kimiHookInstallationManager = KimiHookInstallationManager()
+    private let kimiHookInstallationManager: KimiHookInstallationManager
 
     @ObservationIgnored
-    private let grokHookInstallationManager = GrokHookInstallationManager()
+    private let grokHookInstallationManager: GrokHookInstallationManager
 
     @ObservationIgnored
-    private let zcodeHookInstallationManager = ZCodeHookInstallationManager()
-    private let hermesHookInstallationManager = HermesHookInstallationManager()
+    private let zcodeHookInstallationManager: ZCodeHookInstallationManager
+    private let hermesHookInstallationManager: HermesHookInstallationManager
     @ObservationIgnored
-    private let antigravityHookInstallationManager = AntigravityHookInstallationManager()
+    private let antigravityHookInstallationManager: AntigravityHookInstallationManager
     private let piExtensionInstallationManager: PiExtensionInstallationManager
 
     @ObservationIgnored
@@ -133,6 +170,21 @@ final class HookInstallationCoordinator {
         formatter.unitsStyle = .short
         return formatter
     }
+
+    @ObservationIgnored
+    private var hookWatcher: HookConfigWatcher?
+
+    @ObservationIgnored
+    private var hookRepairRateLimiter = HookRepairRateLimiter()
+
+    @ObservationIgnored
+    var homeDirectoryURL: URL = FileManager.default.homeDirectoryForCurrentUser
+
+    @ObservationIgnored
+    private var activeWatchedRepairAgents: Set<AgentIdentifier> = []
+
+    var hookWatcherRestoredMessage: String?
+    var rateLimitedHookAgents: [HookHealthReport.Agent] = []
 
     // MARK: - Computed display properties
 
@@ -589,6 +641,8 @@ final class HookInstallationCoordinator {
         // Refresh status from the new directory
         refreshClaudeHookStatus()
         refreshClaudeUsageState()
+        syncHookWatcher()
+        runHealthChecks()
 
         let newPath = ClaudeConfigDirectory.resolved().path
         if oldHadHooks {
@@ -633,101 +687,270 @@ final class HookInstallationCoordinator {
     var codexHealthReport: HookHealthReport?
     var claudeHealthReport: HookHealthReport?
     var openCodeHealthReport: HookHealthReport?
+    var allHealthReports: [HookHealthReport] = []
 
     /// Every report produced by the last check, in display order.
     var healthReports: [HookHealthReport] {
-        [claudeHealthReport, codexHealthReport, openCodeHealthReport].compactMap(\.self)
+        if !allHealthReports.isEmpty {
+            return allHealthReports
+        }
+        return [claudeHealthReport, codexHealthReport, openCodeHealthReport].compactMap(\.self)
     }
 
+    /// Codex hook events detected in hooks.json without a trusted_hash entry in config.toml.
+    var codexUntrustedEvents: [String] {
+        for issue in codexHealthReport?.issues ?? [] {
+            if case let .codexHooksUntrusted(events, _) = issue {
+                return events
+            }
+        }
+        return []
+    }
 
-    /// Runs health checks for Claude, Codex and OpenCode hooks.
+    /// Runs health checks across all 16 supported hook/plugin integrations.
     func runHealthChecks() {
         Task { @MainActor [weak self] in
             guard let self else { return }
+            let reports = await self.computeHealthReports()
+            self.applyHealthReports(reports)
 
-            let binaryURL = self.hooksBinaryURL
-            let (claudeReport, codexReport, openCodeReport) = await Task.detached(priority: .utility) {
-                let claude = HookHealthCheck.checkClaude(hooksBinaryURL: binaryURL)
-                let codex = HookHealthCheck.checkCodex(hooksBinaryURL: binaryURL)
-                let openCode = HookHealthCheck.checkOpenCode()
-                return (claude, codex, openCode)
-            }.value
-
-            self.claudeHealthReport = claudeReport
-            self.codexHealthReport = codexReport
-            self.openCodeHealthReport = openCodeReport
-
-            if !claudeReport.isHealthy || !codexReport.isHealthy || !openCodeReport.isHealthy {
-                let claudeIssueCount = claudeReport.errors.count
-                let codexIssueCount = codexReport.errors.count
-                let openCodeIssueCount = openCodeReport.errors.count
-                self.onStatusMessage?("Hook health check: \(claudeIssueCount) Claude, \(codexIssueCount) Codex, \(openCodeIssueCount) OpenCode issue(s).")
+            let unhealthy = reports.filter { !$0.isHealthy }
+            if !unhealthy.isEmpty {
+                let summary = unhealthy
+                    .map { "\($0.agent.displayName) (\($0.errors.count))" }
+                    .joined(separator: ", ")
+                self.onStatusMessage?("Hook health check found issues in: \(summary).")
             }
         }
     }
 
-    /// Attempts to auto-repair repairable issues by re-installing hooks.
+    /// Attempts to auto-repair repairable issues across all integrations by re-installing hooks.
     /// Returns true if any repairs were attempted.
     @discardableResult
     func repairHooksIfNeeded() async -> Bool {
         var repaired = false
 
-        // Re-run health checks first
-        let binaryURL = hooksBinaryURL
-        let (claudeReport, codexReport, openCodeReport) = await Task.detached(priority: .utility) {
-            let claude = HookHealthCheck.checkClaude(hooksBinaryURL: binaryURL)
-            let codex = HookHealthCheck.checkCodex(hooksBinaryURL: binaryURL)
-            let openCode = HookHealthCheck.checkOpenCode()
-            return (claude, codex, openCode)
-        }.value
+        let reports = await computeHealthReports()
+        applyHealthReports(reports)
 
-        claudeHealthReport = claudeReport
-        codexHealthReport = codexReport
-        openCodeHealthReport = openCodeReport
+        for report in reports where !report.repairableIssues.isEmpty {
+            let agentID = report.agent.agentIdentifier
+            let requiresBinary = agentID != .openCode && agentID != .pi && agentID != .ohMyPi
+            guard !requiresBinary || hooksBinaryURL != nil else { continue }
+            guard intentStore.intent(for: agentID) == .installed || hasNonRemovalRepairableIssue(report) else {
+                continue
+            }
 
-        // Repair Claude hooks if there are repairable issues
-        if !claudeReport.repairableIssues.isEmpty, hooksBinaryURL != nil {
-            onStatusMessage?("Repairing Claude hooks: \(claudeReport.repairableIssues.map(\.description).joined(separator: "; "))")
-            installClaudeHooks()
+            onStatusMessage?("Repairing \(report.agent.displayName) hooks: \(report.repairableIssues.map(\.description).joined(separator: "; "))")
+            install(for: agentID)
             repaired = true
         }
 
-        // Repair Codex hooks if there are repairable issues
-        if !codexReport.repairableIssues.isEmpty, hooksBinaryURL != nil {
-            onStatusMessage?("Repairing Codex hooks: \(codexReport.repairableIssues.map(\.description).joined(separator: "; "))")
-            installCodexHooks()
-            repaired = true
-        }
-
-        // Repair OpenCode plugin if there are repairable issues
-        if !openCodeReport.repairableIssues.isEmpty {
-            onStatusMessage?("Repairing OpenCode plugin: \(openCodeReport.repairableIssues.map(\.description).joined(separator: "; "))")
-            installOpenCodePlugin()
-            repaired = true
-        }
-
-        // Refresh health reports after repair
         if repaired {
             try? await Task.sleep(for: .milliseconds(500))
-            let (updatedClaude, updatedCodex, updatedOpenCode) = await Task.detached(priority: .utility) {
-                let claude = HookHealthCheck.checkClaude(hooksBinaryURL: binaryURL)
-                let codex = HookHealthCheck.checkCodex(hooksBinaryURL: binaryURL)
-                let openCode = HookHealthCheck.checkOpenCode()
-                return (claude, codex, openCode)
-            }.value
-            claudeHealthReport = updatedClaude
-            codexHealthReport = updatedCodex
-            openCodeHealthReport = updatedOpenCode
+            let updatedReports = await computeHealthReports()
+            applyHealthReports(updatedReports)
 
-            if updatedClaude.isHealthy && updatedCodex.isHealthy && updatedOpenCode.isHealthy {
+            let remainingErrors = updatedReports.reduce(0) { $0 + $1.errors.count }
+            if remainingErrors == 0 {
                 onStatusMessage?("Hook repair completed successfully.")
             } else {
-                let remaining = updatedClaude.errors.count + updatedCodex.errors.count + updatedOpenCode.errors.count
-                onStatusMessage?("Hook repair finished with \(remaining) remaining issue(s).")
+                onStatusMessage?("Hook repair finished with \(remainingErrors) remaining issue(s).")
             }
         }
 
         return repaired
+    }
+
+    private func hasNonRemovalRepairableIssue(_ report: HookHealthReport) -> Bool {
+        report.repairableIssues.contains { issue in
+            if case .managedHooksRemoved = issue { return false }
+            return true
+        }
+    }
+
+    private func computeHealthReports() async -> [HookHealthReport] {
+        let binaryURL = hooksBinaryURL
+        let claudeDir = resolvedClaudeDirectory
+        let homeDir = homeDirectoryURL
+        let installedIntents = Set(intentStore.installedAgents())
+        return await Task.detached(priority: .utility) {
+            HookHealthCheck.checkAll(
+                claudeDirectory: claudeDir,
+                homeDirectory: homeDir,
+                hooksBinaryURL: binaryURL,
+                installedIntents: installedIntents
+            )
+        }.value
+    }
+
+    private func applyHealthReports(_ reports: [HookHealthReport]) {
+        allHealthReports = reports
+        claudeHealthReport = reports.first { $0.agent == .claude }
+        codexHealthReport = reports.first { $0.agent == .codex }
+        openCodeHealthReport = reports.first { $0.agent == .openCode }
+    }
+
+    // MARK: - External Hook Config Watcher
+
+    func startHookConfigWatching() {
+        if hookWatcher == nil {
+            hookWatcher = HookConfigWatcher { [weak self] changedAgents in
+                Task { @MainActor [weak self] in
+                    await self?.handleWatchedHookConfigChanges(for: changedAgents)
+                }
+            }
+        }
+        syncHookWatcher()
+    }
+
+    func stopHookConfigWatching() {
+        hookWatcher?.stop()
+        hookWatcher = nil
+    }
+
+    func syncHookWatcher() {
+        guard let hookWatcher else { return }
+        let installed = intentStore.installedAgents()
+        let targets = installed.compactMap { agent -> HookConfigWatcher.Target? in
+            let urls = watchedConfigURLs(for: agent)
+            return urls.isEmpty ? nil : HookConfigWatcher.Target(agent: agent, urls: urls)
+        }
+        hookWatcher.updateTargets(targets)
+    }
+
+    func handleWatchedHookConfigChanges(for changedAgents: [AgentIdentifier]) async {
+        let reports = await computeHealthReports()
+        applyHealthReports(reports)
+
+        for agent in changedAgents {
+            guard intentStore.intent(for: agent) == .installed else { continue }
+            guard let report = reports.first(where: { $0.agent.agentIdentifier == agent }) else { continue }
+            guard !report.repairableIssues.isEmpty else { continue }
+            guard !activeWatchedRepairAgents.contains(agent) else { continue }
+
+            switch hookRepairRateLimiter.recordRepairAttempt(for: agent) {
+            case .rateLimited:
+                syncRateLimitedHookAgents()
+                onStatusMessage?("Hooks for \(report.agent.displayName) were repeatedly modified externally. Manage in Settings → Setup.")
+            case .allow:
+                activeWatchedRepairAgents.insert(agent)
+                defer { activeWatchedRepairAgents.remove(agent) }
+
+                let requiresBinary = agent != .openCode && agent != .pi && agent != .ohMyPi
+                guard !requiresBinary || hooksBinaryURL != nil else { continue }
+
+                hookWatcherRestoredMessage = report.agent.displayName
+                onStatusMessage?("Hooks restored for \(report.agent.displayName) after an external change.")
+                install(for: agent)
+            }
+        }
+    }
+
+    func retryRateLimitedHookRepair(for agent: HookHealthReport.Agent) {
+        hookRepairRateLimiter.reset(for: agent.agentIdentifier)
+        syncRateLimitedHookAgents()
+        install(for: agent.agentIdentifier)
+    }
+
+    func dismissHookWatcherNotice() {
+        hookWatcherRestoredMessage = nil
+    }
+
+    private func syncRateLimitedHookAgents() {
+        rateLimitedHookAgents = HookHealthReport.Agent.allCases.filter {
+            hookRepairRateLimiter.rateLimitedAgents.contains($0.agentIdentifier)
+        }
+    }
+
+    private func prepareConfigMutation(for agent: AgentIdentifier, intent: AgentHookIntent) {
+        if intent == .uninstalled {
+            intentStore.setIntent(.uninstalled, for: agent)
+            hookRepairRateLimiter.reset(for: agent)
+            syncRateLimitedHookAgents()
+            syncHookWatcher()
+        } else {
+            hookRepairRateLimiter.reset(for: agent)
+            syncRateLimitedHookAgents()
+        }
+        hookWatcher?.suppressEvents(for: agent)
+    }
+
+    private func finalizeConfigMutation(for agent: AgentIdentifier, intent: AgentHookIntent) {
+        intentStore.setIntent(intent, for: agent)
+        hookWatcher?.refreshBaselines()
+        syncHookWatcher()
+        runHealthChecks()
+    }
+
+    private func watchedConfigURLs(for agent: AgentIdentifier) -> [URL] {
+        switch agent {
+        case .claudeCode:
+            return [ClaudeConfigDirectory.resolved().appendingPathComponent("settings.json")]
+        case .codex:
+            let codexDir = homeDirectoryURL.appendingPathComponent(".codex", isDirectory: true)
+            return [
+                codexDir.appendingPathComponent("hooks.json"),
+                codexDir.appendingPathComponent("config.toml"),
+            ]
+        case .openCode:
+            let ocDir = homeDirectoryURL.appendingPathComponent(".config/opencode", isDirectory: true)
+            return [
+                ocDir.appendingPathComponent("plugins/open-island.js"),
+                ocDir.appendingPathComponent("opencode.json"),
+                ocDir.appendingPathComponent("config.json"),
+            ]
+        case .cursor:
+            return [homeDirectoryURL.appendingPathComponent(".cursor/hooks.json")]
+        case .gemini:
+            return [homeDirectoryURL.appendingPathComponent(".gemini/settings.json")]
+        case .qoder:
+            return [homeDirectoryURL.appendingPathComponent(".qoder/settings.json")]
+        case .qwenCode:
+            return [homeDirectoryURL.appendingPathComponent(".qwen/settings.json")]
+        case .factory:
+            return [homeDirectoryURL.appendingPathComponent(".factory/settings.json")]
+        case .codebuddy:
+            return [homeDirectoryURL.appendingPathComponent(".codebuddy/settings.json")]
+        case .kimi:
+            return [homeDirectoryURL.appendingPathComponent(".kimi/config.toml")]
+        case .grok:
+            return [homeDirectoryURL.appendingPathComponent(".grok/hooks/open-island.json")]
+        case .zcode:
+            return [homeDirectoryURL.appendingPathComponent(".zcode/cli/config.json")]
+        case .hermes:
+            return [homeDirectoryURL.appendingPathComponent(".hermes/config.yaml")]
+        case .antigravity:
+            return [homeDirectoryURL.appendingPathComponent(".gemini/config/hooks.json")]
+        case .pi:
+            return [homeDirectoryURL.appendingPathComponent(".pi/agent/extensions/open-island.ts")]
+        case .ohMyPi:
+            return [homeDirectoryURL.appendingPathComponent(".omp/agent/extensions/open-island.ts")]
+        case .claudeUsageBridge:
+            return []
+        }
+    }
+
+    func install(for agent: AgentIdentifier) {
+        switch agent {
+        case .claudeCode:        installClaudeHooks()
+        case .codex:             installCodexHooks()
+        case .openCode:          installOpenCodePlugin()
+        case .cursor:            installCursorHooks()
+        case .gemini:            installGeminiHooks()
+        case .qoder:             installQoderHooks()
+        case .qwenCode:          installQwenCodeHooks()
+        case .factory:           installFactoryHooks()
+        case .codebuddy:         installCodebuddyHooks()
+        case .kimi:              installKimiHooks()
+        case .grok:              installGrokHooks()
+        case .zcode:             installZcodeHooks()
+        case .hermes:            installHermesHooks()
+        case .antigravity:       installAntigravityHooks()
+        case .pi:                installPiExtension()
+        case .ohMyPi:            installOhMyPiExtension()
+        case .claudeUsageBridge: installClaudeUsageBridge()
+        }
     }
 
     // MARK: - Refresh
@@ -1233,13 +1456,15 @@ final class HookInstallationCoordinator {
         statusSetter: @MainActor @escaping (ClaudeHookInstallationStatus) -> Void,
         install: Bool
     ) {
-        guard let hooksBinaryURL else {
+        if install, hooksBinaryURL == nil {
             onStatusMessage?("Could not find a local OpenIslandHooks binary. Build the package first.")
             return
         }
 
         isBusySetter(true)
         onStatusMessage?(install ? "Installing \(name) hooks." : "Removing \(name) hooks.")
+        let targetIntent: AgentHookIntent = install ? .installed : .uninstalled
+        prepareConfigMutation(for: agent, intent: targetIntent)
 
         Task { [weak self] in
             guard let self else { return }
@@ -1247,11 +1472,15 @@ final class HookInstallationCoordinator {
             defer { isBusySetter(false) }
 
             do {
-                let status = install
-                    ? try manager.install(hooksBinaryURL: hooksBinaryURL)
-                    : try manager.uninstall()
+                let status: ClaudeHookInstallationStatus
+                if install {
+                    guard let binaryURL = self.hooksBinaryURL else { return }
+                    status = try manager.install(hooksBinaryURL: binaryURL)
+                } else {
+                    status = try manager.uninstall()
+                }
                 statusSetter(status)
-                self.intentStore.setIntent(install ? .installed : .uninstalled, for: agent)
+                self.finalizeConfigMutation(for: agent, intent: targetIntent)
                 if status.managedHooksPresent {
                     self.onStatusMessage?("\(name) hooks are installed and ready.")
                 } else {
@@ -1271,6 +1500,7 @@ final class HookInstallationCoordinator {
 
         isOpenCodeSetupBusy = true
         onStatusMessage?("Installing OpenCode plugin.")
+        prepareConfigMutation(for: .openCode, intent: .installed)
 
         Task { [weak self] in
             guard let self else { return }
@@ -1280,7 +1510,7 @@ final class HookInstallationCoordinator {
             do {
                 let status = try self.openCodePluginInstallationManager.install(pluginSourceData: pluginData)
                 self.openCodePluginStatus = status
-                self.intentStore.setIntent(.installed, for: .openCode)
+                self.finalizeConfigMutation(for: .openCode, intent: .installed)
                 if status.isInstalled {
                     self.onStatusMessage?("OpenCode plugin is installed. Restart OpenCode to activate.")
                 } else {
@@ -1295,6 +1525,7 @@ final class HookInstallationCoordinator {
     func uninstallOpenCodePlugin() {
         isOpenCodeSetupBusy = true
         onStatusMessage?("Removing OpenCode plugin.")
+        prepareConfigMutation(for: .openCode, intent: .uninstalled)
 
         Task { [weak self] in
             guard let self else { return }
@@ -1304,7 +1535,7 @@ final class HookInstallationCoordinator {
             do {
                 let status = try self.openCodePluginInstallationManager.uninstall()
                 self.openCodePluginStatus = status
-                self.intentStore.setIntent(.uninstalled, for: .openCode)
+                self.finalizeConfigMutation(for: .openCode, intent: .uninstalled)
                 self.onStatusMessage?("OpenCode plugin removed.")
             } catch {
                 self.onStatusMessage?("OpenCode plugin removal failed: \(error.localizedDescription)")
@@ -1494,8 +1725,10 @@ final class HookInstallationCoordinator {
             sourceData = nil
         }
 
+        let targetIntent: AgentHookIntent = install ? .installed : .uninstalled
         self[keyPath: busy] = true
         onStatusMessage?(install ? "Installing \(name) extension." : "Removing \(name) extension.")
+        prepareConfigMutation(for: agent, intent: targetIntent)
         Task { [weak self] in
             guard let self else { return }
             defer { self[keyPath: busy] = false }
@@ -1506,7 +1739,7 @@ final class HookInstallationCoordinator {
                     try manager.uninstall()
                 }
                 self[keyPath: status] = updated
-                self.intentStore.setIntent(install ? .installed : .uninstalled, for: agent)
+                self.finalizeConfigMutation(for: agent, intent: targetIntent)
                 self.onStatusMessage?(
                     updated.isInstalled
                         ? "\(name) extension is installed. Restart \(name) or run /reload to activate."
@@ -1590,32 +1823,52 @@ final class HookInstallationCoordinator {
 
     // MARK: - Private helpers
 
+    private func performHookMutation<Status>(
+        agent: AgentIdentifier,
+        name: String,
+        intent: AgentHookIntent,
+        busyKeyPath: ReferenceWritableKeyPath<HookInstallationCoordinator, Bool>,
+        statusKeyPath: ReferenceWritableKeyPath<HookInstallationCoordinator, Status?>,
+        userMessage: String,
+        statusMessage: @MainActor @escaping (Status) -> String,
+        operation: @MainActor @escaping () throws -> Status
+    ) {
+        self[keyPath: busyKeyPath] = true
+        onStatusMessage?(userMessage)
+        prepareConfigMutation(for: agent, intent: intent)
+
+        Task { [weak self] in
+            guard let self else { return }
+
+            defer { self[keyPath: busyKeyPath] = false }
+
+            do {
+                let status = try operation()
+                self[keyPath: statusKeyPath] = status
+                self.finalizeConfigMutation(for: agent, intent: intent)
+                self.onStatusMessage?(statusMessage(status))
+            } catch {
+                self.onStatusMessage?("\(name) hook update failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
     private func updateCodexHooks(
         userMessage: String,
         intent: AgentHookIntent,
         operation: @escaping (CodexHookInstallationManager) throws -> CodexHookInstallationStatus
     ) {
-        isCodexSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isCodexSetupBusy = false }
-
-            do {
-                let status = try operation(self.codexHookInstallationManager)
-                self.codexHookStatus = status
-                self.intentStore.setIntent(intent, for: .codex)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Codex hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Codex hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Codex hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = codexHookInstallationManager
+        performHookMutation(
+            agent: .codex,
+            name: "Codex",
+            intent: intent,
+            busyKeyPath: \.isCodexSetupBusy,
+            statusKeyPath: \.codexHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Codex hooks are installed and ready." : "Codex hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateClaudeHooks(
@@ -1623,29 +1876,24 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (ClaudeHookInstallationManager) throws -> ClaudeHookInstallationStatus
     ) {
-        isClaudeHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isClaudeHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.claudeHookInstallationManager)
-                self.claudeHookStatus = status
-                self.intentStore.setIntent(intent, for: .claudeCode)
+        let manager = claudeHookInstallationManager
+        performHookMutation(
+            agent: .claudeCode,
+            name: "Claude",
+            intent: intent,
+            busyKeyPath: \.isClaudeHookSetupBusy,
+            statusKeyPath: \.claudeHookStatus,
+            userMessage: userMessage,
+            statusMessage: { status in
                 if status.managedHooksPresent {
-                    self.onStatusMessage?(status.hasClaudeIslandHooks
+                    return status.hasClaudeIslandHooks
                         ? "Claude hooks are installed. claude-island hooks are also still present."
-                        : "Claude hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Claude hooks are not installed.")
+                        : "Claude hooks are installed and ready."
                 }
-            } catch {
-                self.onStatusMessage?("Claude hook update failed: \(error.localizedDescription)")
-            }
-        }
+                return "Claude hooks are not installed."
+            },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateCursorHooks(
@@ -1653,27 +1901,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (CursorHookInstallationManager) throws -> CursorHookInstallationStatus
     ) {
-        isCursorHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isCursorHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.cursorHookInstallationManager)
-                self.cursorHookStatus = status
-                self.intentStore.setIntent(intent, for: .cursor)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Cursor hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Cursor hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Cursor hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = cursorHookInstallationManager
+        performHookMutation(
+            agent: .cursor,
+            name: "Cursor",
+            intent: intent,
+            busyKeyPath: \.isCursorHookSetupBusy,
+            statusKeyPath: \.cursorHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Cursor hooks are installed and ready." : "Cursor hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateGeminiHooks(
@@ -1681,27 +1919,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (GeminiHookInstallationManager) throws -> GeminiHookInstallationStatus
     ) {
-        isGeminiHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isGeminiHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.geminiHookInstallationManager)
-                self.geminiHookStatus = status
-                self.intentStore.setIntent(intent, for: .gemini)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Gemini hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Gemini hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Gemini hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = geminiHookInstallationManager
+        performHookMutation(
+            agent: .gemini,
+            name: "Gemini",
+            intent: intent,
+            busyKeyPath: \.isGeminiHookSetupBusy,
+            statusKeyPath: \.geminiHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Gemini hooks are installed and ready." : "Gemini hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateKimiHooks(
@@ -1709,27 +1937,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (KimiHookInstallationManager) throws -> KimiHookInstallationStatus
     ) {
-        isKimiHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isKimiHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.kimiHookInstallationManager)
-                self.kimiHookStatus = status
-                self.intentStore.setIntent(intent, for: .kimi)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Kimi hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Kimi hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Kimi hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = kimiHookInstallationManager
+        performHookMutation(
+            agent: .kimi,
+            name: "Kimi",
+            intent: intent,
+            busyKeyPath: \.isKimiHookSetupBusy,
+            statusKeyPath: \.kimiHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Kimi hooks are installed and ready." : "Kimi hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateGrokHooks(
@@ -1737,27 +1955,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (GrokHookInstallationManager) throws -> GrokHookInstallationStatus
     ) {
-        isGrokHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isGrokHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.grokHookInstallationManager)
-                self.grokHookStatus = status
-                self.intentStore.setIntent(intent, for: .grok)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Grok hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Grok hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Grok hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = grokHookInstallationManager
+        performHookMutation(
+            agent: .grok,
+            name: "Grok",
+            intent: intent,
+            busyKeyPath: \.isGrokHookSetupBusy,
+            statusKeyPath: \.grokHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Grok hooks are installed and ready." : "Grok hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateZcodeHooks(
@@ -1765,27 +1973,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (ZCodeHookInstallationManager) throws -> ZCodeHookInstallationStatus
     ) {
-        isZcodeHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isZcodeHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.zcodeHookInstallationManager)
-                self.zcodeHookStatus = status
-                self.intentStore.setIntent(intent, for: .zcode)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("ZCode hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("ZCode hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("ZCode hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = zcodeHookInstallationManager
+        performHookMutation(
+            agent: .zcode,
+            name: "ZCode",
+            intent: intent,
+            busyKeyPath: \.isZcodeHookSetupBusy,
+            statusKeyPath: \.zcodeHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "ZCode hooks are installed and ready." : "ZCode hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateHermesHooks(
@@ -1793,27 +1991,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (HermesHookInstallationManager) throws -> HermesHookInstallationStatus
     ) {
-        isHermesHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isHermesHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.hermesHookInstallationManager)
-                self.hermesHookStatus = status
-                self.intentStore.setIntent(intent, for: .hermes)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Hermes hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Hermes hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Hermes hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = hermesHookInstallationManager
+        performHookMutation(
+            agent: .hermes,
+            name: "Hermes",
+            intent: intent,
+            busyKeyPath: \.isHermesHookSetupBusy,
+            statusKeyPath: \.hermesHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Hermes hooks are installed and ready." : "Hermes hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateAntigravityHooks(
@@ -1821,27 +2009,17 @@ final class HookInstallationCoordinator {
         intent: AgentHookIntent,
         operation: @escaping (AntigravityHookInstallationManager) throws -> AntigravityHookInstallationStatus
     ) {
-        isAntigravityHookSetupBusy = true
-        onStatusMessage?(userMessage)
-
-        Task { [weak self] in
-            guard let self else { return }
-
-            defer { self.isAntigravityHookSetupBusy = false }
-
-            do {
-                let status = try operation(self.antigravityHookInstallationManager)
-                self.antigravityHookStatus = status
-                self.intentStore.setIntent(intent, for: .antigravity)
-                if status.managedHooksPresent {
-                    self.onStatusMessage?("Antigravity hooks are installed and ready.")
-                } else {
-                    self.onStatusMessage?("Antigravity hooks are not installed.")
-                }
-            } catch {
-                self.onStatusMessage?("Antigravity hook update failed: \(error.localizedDescription)")
-            }
-        }
+        let manager = antigravityHookInstallationManager
+        performHookMutation(
+            agent: .antigravity,
+            name: "Antigravity",
+            intent: intent,
+            busyKeyPath: \.isAntigravityHookSetupBusy,
+            statusKeyPath: \.antigravityHookStatus,
+            userMessage: userMessage,
+            statusMessage: { $0.managedHooksPresent ? "Antigravity hooks are installed and ready." : "Antigravity hooks are not installed." },
+            operation: { try operation(manager) }
+        )
     }
 
     private func updateClaudeUsageBridge(

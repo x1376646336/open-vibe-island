@@ -130,6 +130,9 @@ final class AppModel {
     var openCodePluginStatusTitle: String { hooks.openCodePluginStatusTitle }
     var openCodePluginStatusSummary: String { hooks.openCodePluginStatusSummary }
     var healthReports: [HookHealthReport] { hooks.healthReports }
+    var codexUntrustedEvents: [String] { hooks.codexUntrustedEvents }
+    var hookWatcherRestoredMessage: String? { hooks.hookWatcherRestoredMessage }
+    var rateLimitedHookAgents: [HookHealthReport.Agent] { hooks.rateLimitedHookAgents }
     var cursorHooksInstalled: Bool { hooks.cursorHooksInstalled }
     var isCursorHookSetupBusy: Bool { hooks.isCursorHookSetupBusy }
     var cursorHookStatus: CursorHookInstallationStatus? { hooks.cursorHookStatus }
@@ -255,6 +258,12 @@ final class AppModel {
         Task { @MainActor in
             await hooks.repairHooksIfNeeded()
         }
+    }
+    func retryRateLimitedHookRepair(for agent: HookHealthReport.Agent) {
+        hooks.retryRateLimitedHookRepair(for: agent)
+    }
+    func dismissHookWatcherNotice() {
+        hooks.dismissHookWatcherNotice()
     }
     var isBridgeReady = false
     var lastActionMessage = "Waiting for agent hook events..." {
@@ -2097,6 +2106,7 @@ final class AppModel {
             // on upgrade. Must run after status reads and before any
             // install decision.
             self.hooks.migrateIntentStoreIfNeeded()
+            defer { self.hooks.startHookConfigWatching() }
 
             // Pi and Oh My Pi load a runtime extension that talks to the
             // bridge socket directly, so they do not depend on the hooks
@@ -2131,6 +2141,7 @@ final class AppModel {
             // Run health checks after install to detect stale paths, conflicts, etc.
             try? await Task.sleep(for: .milliseconds(500))
             await self.hooks.repairHooksIfNeeded()
+            self.hooks.startHookConfigWatching()
         }
 
         // Reconcile attachments and start monitoring (requires sessions to be loaded).

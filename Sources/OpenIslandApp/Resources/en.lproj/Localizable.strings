@@ -175,6 +175,13 @@
 "setup.diagnostics.recheck" = "Re-check";
 "setup.diagnostics.repair" = "Repair Hooks";
 "setup.diagnostics.allHealthy" = "All hooks are healthy.";
+"setup.codexTrust.title" = "Codex Needs Hook Trust";
+"setup.codexTrust.message" = "Open Island hooks were written to ~/.codex/hooks.json, but Codex has not trusted them yet.\n• Codex CLI: run /hooks and trust Open Island\n• Codex Desktop: open Settings → Hooks and trust Open Island";
+"setup.hookWatcher.restored" = "Hooks restored for %@ after an external tool modified its config.";
+"setup.hookWatcher.dismiss" = "Dismiss";
+"setup.hookWatcher.rateLimitedTitle" = "External Hook Overwrite Detected";
+"setup.hookWatcher.rateLimitedMessage" = "Another tool repeatedly overwrote Open Island hooks, so auto-repair was paused. Check CC Switch or other hook managers, then retry.";
+"setup.hookWatcher.retry" = "Retry Repair";
 
 /* Settings - Placeholder */
 "settings.shortcuts.comingSoon" = "Keyboard shortcuts coming soon.";
