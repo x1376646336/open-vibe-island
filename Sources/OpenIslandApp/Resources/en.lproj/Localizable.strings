@@ -7,6 +7,7 @@
 "settings.tab.general" = "General";
 "settings.tab.display" = "Display";
 "settings.tab.sound" = "Sound";
+"settings.tab.watch" = "Watch & Bark";
 "settings.tab.shortcuts" = "Shortcuts";
 "settings.tab.lab" = "Lab";
 "settings.tab.about" = "About";
@@ -236,6 +237,35 @@
 "shortcuts.hint.choose" = "Choose";
 "shortcuts.hint.confirm" = "Confirm";
 "shortcuts.hint.close" = "Close";
+
+/* Settings - Bark Mobile Push */
+"settings.bark.section" = "Bark iPhone Push";
+"settings.bark.enable" = "Enable Bark Push Notifications";
+"settings.bark.enableDesc" = "Push approvals, questions, and completions directly to iPhone via HTTPS without needing a separate companion app.";
+"settings.bark.endpointSection" = "Endpoint & Appearance";
+"settings.bark.endpointPlaceholder" = "https://api.day.app/<your-device-key>";
+"settings.bark.invalidEndpoint" = "Enter a valid HTTPS Bark URL with a device key path (HTTP allowed only for localhost).";
+"settings.bark.group" = "Group Name";
+"settings.bark.soundPlaceholder" = "Optional Bark sound name (e.g. minuet)";
+"settings.bark.deliverySection" = "Away-from-Mac Delivery";
+"settings.bark.onlyAway" = "Only Push When Away from Mac";
+"settings.bark.awayThreshold" = "Idle Threshold";
+"settings.bark.minutes" = "%lld min";
+"settings.bark.onlyAwayDesc" = "Pushes automatically whenever the screen is locked/asleep or no keyboard/mouse input occurred for the threshold.";
+"settings.bark.eventsSection" = "Events to Push";
+"settings.bark.event.approvals" = "Tool Approvals & Exit Plan Mode";
+"settings.bark.event.questions" = "Questions Waiting for Answer";
+"settings.bark.event.completions" = "Task Completions";
+"settings.bark.event.interruptions" = "Interrupted Approvals / Errors";
+"settings.bark.encryptionSection" = "Encryption & Test";
+"settings.bark.encryptionEnable" = "AES-256-GCM End-to-End Encryption";
+"settings.bark.encryptionKeyPlaceholder" = "32-character AES-256 key";
+"settings.bark.generateKey" = "Generate Key";
+"settings.bark.invalidKeyLength" = "Key is %lld bytes; AES-GCM requires 16, 24, or 32 UTF-8 bytes.";
+"settings.bark.encryptionHint" = "Configured (%lld-byte AES-GCM key). Select AES256 + GCM in Bark iOS Settings and paste this key; a random 12-byte IV is generated per push.";
+"settings.bark.sendTest" = "Send Test Push";
+"settings.bark.status.sending" = "Sending…";
+"settings.bark.status.sent" = "Sent";
 
 /* Settings - Lab */
 "settings.lab.banner" = "Experimental features are under active refinement and can be toggled at any time.";

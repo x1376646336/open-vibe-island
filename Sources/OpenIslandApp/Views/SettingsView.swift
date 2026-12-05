@@ -24,7 +24,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .appearance: lang.t("settings.tab.appearance")
         case .display:    lang.t("settings.tab.display")
         case .sound:      lang.t("settings.tab.sound")
-        case .watch:      "Watch"
+        case .watch:      lang.t("settings.tab.watch")
         case .shortcuts:  lang.t("settings.tab.shortcuts")
         case .lab:        lang.t("settings.tab.lab")
         case .about:      lang.t("settings.tab.about")
@@ -1387,8 +1387,141 @@ struct WatchSettingsPane: View {
 
     @State private var pairingCode: String = "----"
 
+    private var lang: LanguageManager { model.lang }
+
     var body: some View {
         Form {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { model.barkConfiguration.isEnabled },
+                    set: { model.barkConfiguration.isEnabled = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("settings.bark.enable"))
+                        Text(lang.t("settings.bark.enableDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text(lang.t("settings.bark.section"))
+            }
+
+            if model.barkConfiguration.isEnabled {
+                Section(lang.t("settings.bark.endpointSection")) {
+                    TextField(lang.t("settings.bark.endpointPlaceholder"), text: Binding(
+                        get: { model.barkConfiguration.endpointURL },
+                        set: { model.barkConfiguration.endpointURL = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+
+                    let rawEndpoint = model.barkConfiguration.endpointURL.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !rawEndpoint.isEmpty && BarkPayloadBuilder.normalizedEndpointURL(from: rawEndpoint) == nil {
+                        Label(lang.t("settings.bark.invalidEndpoint"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+
+                    TextField(lang.t("settings.bark.group"), text: Binding(
+                        get: { model.barkConfiguration.groupName },
+                        set: { model.barkConfiguration.groupName = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+
+                    TextField(lang.t("settings.bark.soundPlaceholder"), text: Binding(
+                        get: { model.barkConfiguration.soundName },
+                        set: { model.barkConfiguration.soundName = $0 }
+                    ))
+                    .textFieldStyle(.roundedBorder)
+                }
+
+                Section(lang.t("settings.bark.deliverySection")) {
+                    Toggle(lang.t("settings.bark.onlyAway"), isOn: Binding(
+                        get: { model.barkConfiguration.onlyWhenAwayFromMac },
+                        set: { model.barkConfiguration.onlyWhenAwayFromMac = $0 }
+                    ))
+
+                    if model.barkConfiguration.onlyWhenAwayFromMac {
+                        Picker(lang.t("settings.bark.awayThreshold"), selection: Binding(
+                            get: { model.barkConfiguration.awayIdleMinutes },
+                            set: { model.barkConfiguration.awayIdleMinutes = $0 }
+                        )) {
+                            ForEach(BarkConfiguration.allowedIdleMinutes, id: \.self) { mins in
+                                Text(lang.t("settings.bark.minutes", mins)).tag(mins)
+                            }
+                        }
+
+                        Text(lang.t("settings.bark.onlyAwayDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section(lang.t("settings.bark.eventsSection")) {
+                    Toggle(lang.t("settings.bark.event.approvals"), isOn: Binding(
+                        get: { model.barkConfiguration.events.approvals },
+                        set: { model.barkConfiguration.events.approvals = $0 }
+                    ))
+                    Toggle(lang.t("settings.bark.event.questions"), isOn: Binding(
+                        get: { model.barkConfiguration.events.questions },
+                        set: { model.barkConfiguration.events.questions = $0 }
+                    ))
+                    Toggle(lang.t("settings.bark.event.completions"), isOn: Binding(
+                        get: { model.barkConfiguration.events.completions },
+                        set: { model.barkConfiguration.events.completions = $0 }
+                    ))
+                    Toggle(lang.t("settings.bark.event.interruptions"), isOn: Binding(
+                        get: { model.barkConfiguration.events.interruptions },
+                        set: { model.barkConfiguration.events.interruptions = $0 }
+                    ))
+                }
+
+                Section(lang.t("settings.bark.encryptionSection")) {
+                    Toggle(lang.t("settings.bark.encryptionEnable"), isOn: Binding(
+                        get: { model.barkConfiguration.encryptionEnabled },
+                        set: { model.barkConfiguration.encryptionEnabled = $0 }
+                    ))
+
+                    if model.barkConfiguration.encryptionEnabled {
+                        HStack(spacing: 8) {
+                            TextField(lang.t("settings.bark.encryptionKeyPlaceholder"), text: Binding(
+                                get: { model.barkConfiguration.encryptionKey },
+                                set: { model.barkConfiguration.encryptionKey = $0 }
+                            ))
+                            .font(.system(.body, design: .monospaced))
+                            .textFieldStyle(.roundedBorder)
+
+                            Button(lang.t("settings.bark.generateKey")) {
+                                model.generateBarkEncryptionKey()
+                            }
+                            .buttonStyle(.bordered)
+                        }
+
+                        let keyBytes = Data(model.barkConfiguration.encryptionKey.utf8).count
+                        if !BarkPayloadBuilder.isValidEncryptionKey(model.barkConfiguration.encryptionKey) {
+                            Label(lang.t("settings.bark.invalidKeyLength", keyBytes), systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        } else {
+                            Text(lang.t("settings.bark.encryptionHint", keyBytes))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    HStack {
+                        Button(lang.t("settings.bark.sendTest")) {
+                            model.sendTestBarkPush()
+                        }
+                        .disabled(BarkPayloadBuilder.normalizedEndpointURL(from: model.barkConfiguration.endpointURL) == nil)
+
+                        Spacer()
+
+                        barkDeliveryStatusView
+                    }
+                }
+            }
+
             Section {
                 Toggle("Watch Notifications", isOn: Binding(
                     get: { model.watchNotificationEnabled },
@@ -1401,7 +1534,7 @@ struct WatchSettingsPane: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("General")
+                Text("Apple Watch (Bonjour)")
             }
 
             if model.watchNotificationEnabled {
@@ -1452,9 +1585,34 @@ struct WatchSettingsPane: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Watch")
+        .navigationTitle(lang.t("settings.tab.watch"))
         .onAppear {
             pairingCode = model.watchPairingCode
+        }
+    }
+
+    @ViewBuilder
+    private var barkDeliveryStatusView: some View {
+        switch model.barkNotifier.deliveryStatus {
+        case .idle:
+            EmptyView()
+        case .sending:
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(lang.t("settings.bark.status.sending"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        case let .succeeded(date):
+            Label("\(lang.t("settings.bark.status.sent")) · \(date.formatted(date: .omitted, time: .shortened))", systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.green)
+        case let .failed(reason):
+            Text(reason)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .lineLimit(2)
         }
     }
 }

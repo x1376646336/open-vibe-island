@@ -7,6 +7,7 @@
 "settings.tab.general" = "通用";
 "settings.tab.display" = "显示";
 "settings.tab.sound" = "声音";
+"settings.tab.watch" = "Watch 与 Bark";
 "settings.tab.shortcuts" = "快捷键";
 "settings.tab.lab" = "实验室";
 "settings.tab.about" = "关于";
@@ -236,6 +237,35 @@
 "shortcuts.hint.choose" = "选择";
 "shortcuts.hint.confirm" = "确认";
 "shortcuts.hint.close" = "关闭";
+
+/* Settings - Bark Mobile Push */
+"settings.bark.section" = "Bark iPhone 推送";
+"settings.bark.enable" = "启用 Bark 手机推送";
+"settings.bark.enableDesc" = "无需额外配对客户端，直接通过 HTTPS 将审批、提问和完成事件推送到 iPhone。";
+"settings.bark.endpointSection" = "推送地址与分组";
+"settings.bark.endpointPlaceholder" = "https://api.day.app/<你的设备Key>";
+"settings.bark.invalidEndpoint" = "请输入包含设备 Key 的有效 HTTPS Bark 地址（仅 localhost 允许 HTTP）。";
+"settings.bark.group" = "推送分组名";
+"settings.bark.soundPlaceholder" = "可选 Bark 铃声名（例如 minuet）";
+"settings.bark.deliverySection" = "离开 Mac 时发送";
+"settings.bark.onlyAway" = "仅在离开 Mac 时推送";
+"settings.bark.awayThreshold" = "闲置判定时长";
+"settings.bark.minutes" = "%lld 分钟";
+"settings.bark.onlyAwayDesc" = "当屏幕锁定/休眠，或超过设定时间无键鼠操作时自动通过 Bark 推送到手机。";
+"settings.bark.eventsSection" = "推送事件类型";
+"settings.bark.event.approvals" = "工具审批与计划退出请求";
+"settings.bark.event.questions" = "等待回答的提问";
+"settings.bark.event.completions" = "任务完成通知";
+"settings.bark.event.interruptions" = "等待审批中断 / 异常提示";
+"settings.bark.encryptionSection" = "端到端加密与测试";
+"settings.bark.encryptionEnable" = "启用 AES-256-GCM 端到端加密";
+"settings.bark.encryptionKeyPlaceholder" = "32 位 AES-256 密钥";
+"settings.bark.generateKey" = "随机生成密钥";
+"settings.bark.invalidKeyLength" = "当前密钥为 %lld 字节；AES-GCM 要求 16、24 或 32 字节 UTF-8 字符。";
+"settings.bark.encryptionHint" = "已就绪（%lld 字节 AES-GCM 密钥）。请在 Bark App 的加密设置中选择 AES256 + GCM 并填入同一密钥，每次推送均自动生成随机 12 位 IV。";
+"settings.bark.sendTest" = "发送测试推送";
+"settings.bark.status.sending" = "发送中…";
+"settings.bark.status.sent" = "已发送";
 
 /* Settings - Lab */
 "settings.lab.banner" = "实验性功能仍在持续调优，可随时按需开启或关闭。";

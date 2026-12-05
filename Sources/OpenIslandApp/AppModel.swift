@@ -628,6 +628,7 @@ final class AppModel {
     // MARK: - Watch Notification
 
     private static let watchNotificationEnabledKey = "watch.notification.enabled"
+    private static let barkConfigurationDefaultsKey = "mobile.bark.configuration"
 
     var watchNotificationEnabled: Bool = false {
         didSet {
@@ -639,6 +640,26 @@ final class AppModel {
                 stopWatchRelay()
             }
         }
+    }
+
+    var barkConfiguration: BarkConfiguration = BarkConfiguration() {
+        didSet {
+            guard hasFinishedInit, barkConfiguration != oldValue else { return }
+            if let data = try? JSONEncoder().encode(barkConfiguration) {
+                UserDefaults.standard.set(data, forKey: Self.barkConfigurationDefaultsKey)
+            }
+        }
+    }
+
+    let barkNotifier: BarkPushNotifier
+
+    func sendTestBarkPush() {
+        barkNotifier.sendTestPush(configuration: barkConfiguration)
+    }
+
+    func generateBarkEncryptionKey() {
+        barkConfiguration.encryptionKey = BarkPayloadBuilder.generateAES256Key()
+        barkConfiguration.encryptionEnabled = true
     }
 
     @ObservationIgnored
@@ -824,15 +845,22 @@ final class AppModel {
         },
         quietScenes: QuietSceneMonitor? = nil,
         bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)? = nil,
-        globalHotKeyRegistrar: GlobalHotKeyRegistrar? = nil
+        globalHotKeyRegistrar: GlobalHotKeyRegistrar? = nil,
+        barkNotifier: BarkPushNotifier? = nil
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
         self.notificationSoundPlayer = notificationSoundPlayer
-        self.quietScenes = quietScenes ?? QuietSceneMonitor()
+        let resolvedQuietScenes = quietScenes ?? QuietSceneMonitor()
+        self.quietScenes = resolvedQuietScenes
         self.bridgeCommandSender = bridgeCommandSender
         self.hasCustomGlobalHotKeyRegistrar = (globalHotKeyRegistrar != nil)
         self.globalHotKeyRegistrar = globalHotKeyRegistrar ?? CarbonGlobalHotKeyManager()
+        self.barkNotifier = barkNotifier ?? BarkPushNotifier(
+            isScreenLockedOrAsleepProvider: { [weak resolvedQuietScenes] in
+                resolvedQuietScenes?.isPopupSilenced ?? false
+            }
+        )
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
@@ -900,6 +928,12 @@ final class AppModel {
         watchNotificationEnabled = UserDefaults.standard.bool(forKey: Self.watchNotificationEnabledKey)
         if watchNotificationEnabled {
             startWatchRelay()
+        }
+        if let barkData = UserDefaults.standard.data(forKey: Self.barkConfigurationDefaultsKey),
+           let decodedBark = try? JSONDecoder().decode(BarkConfiguration.self, from: barkData) {
+            barkConfiguration = decodedBark
+        } else {
+            barkConfiguration = BarkConfiguration()
         }
 
         overlay.appModel = self
@@ -2131,31 +2165,35 @@ final class AppModel {
         discovery.scheduleCursorSessionPersistence()
         discovery.schedulePiSessionPersistence()
 
-        // Push relevant events to the Watch/iPhone via the relay
+        // Push relevant events to Watch relay and Bark mobile push
+        let eventSession: AgentSession? = (watchRelay != nil || barkConfiguration.isEnabled)
+            ? sessionForEvent(event)
+            : nil
+
         if let relay = watchRelay {
-            let eventSessionID: String? = {
-                switch event {
-                case let .sessionStarted(p): return p.sessionID
-                case let .activityUpdated(p): return p.sessionID
-                case let .permissionRequested(p): return p.sessionID
-                case let .questionAsked(p): return p.sessionID
-                case let .sessionCompleted(p): return p.sessionID
-                case let .jumpTargetUpdated(p): return p.sessionID
-                case let .sessionMetadataUpdated(p): return p.sessionID
-                case let .claudeSessionMetadataUpdated(p): return p.sessionID
-                case let .geminiSessionMetadataUpdated(p): return p.sessionID
-                case let .openCodeSessionMetadataUpdated(p): return p.sessionID
-                case let .cursorSessionMetadataUpdated(p): return p.sessionID
-                case let .piSessionMetadataUpdated(p): return p.sessionID
-                case let .hermesSessionMetadataUpdated(p): return p.sessionID
-                case let .antigravitySessionMetadataUpdated(p): return p.sessionID
-                case let .grokSessionMetadataUpdated(p): return p.sessionID
-                case let .sessionHeartbeat(p): return p.sessionID
-                case let .actionableStateResolved(p): return p.sessionID
-                }
-            }()
-            let session = eventSessionID.flatMap { state.session(id: $0) }
-            relay.notifyEvent(event, session: session)
+            relay.notifyEvent(event, session: eventSession)
+        }
+
+        if barkConfiguration.isEnabled {
+            let skipSuppressedCompletion: Bool
+            if case let .sessionCompleted(completed) = event {
+                skipSuppressedCompletion = shouldSuppressCompletion(
+                    completed,
+                    wasAlreadyCompleted: wasAlreadyCompleted,
+                    priorUpdatedAt: completionSnapshot?.updatedAt
+                )
+            } else {
+                skipSuppressedCompletion = false
+            }
+
+            if !skipSuppressedCompletion {
+                barkNotifier.notifyIfNeeded(
+                    for: event,
+                    session: eventSession,
+                    configuration: barkConfiguration,
+                    notifySubagentCompletion: notifyOnSubagentCompletion
+                )
+            }
         }
 
         if updateLastActionMessage {
@@ -2312,6 +2350,29 @@ final class AppModel {
         default:
             return nil
         }
+    }
+
+    private func sessionForEvent(_ event: AgentEvent) -> AgentSession? {
+        let sessionID: String? = switch event {
+        case let .sessionStarted(p): p.sessionID
+        case let .activityUpdated(p): p.sessionID
+        case let .permissionRequested(p): p.sessionID
+        case let .questionAsked(p): p.sessionID
+        case let .sessionCompleted(p): p.sessionID
+        case let .jumpTargetUpdated(p): p.sessionID
+        case let .sessionMetadataUpdated(p): p.sessionID
+        case let .claudeSessionMetadataUpdated(p): p.sessionID
+        case let .geminiSessionMetadataUpdated(p): p.sessionID
+        case let .openCodeSessionMetadataUpdated(p): p.sessionID
+        case let .cursorSessionMetadataUpdated(p): p.sessionID
+        case let .piSessionMetadataUpdated(p): p.sessionID
+        case let .hermesSessionMetadataUpdated(p): p.sessionID
+        case let .antigravitySessionMetadataUpdated(p): p.sessionID
+        case let .grokSessionMetadataUpdated(p): p.sessionID
+        case let .sessionHeartbeat(p): p.sessionID
+        case let .actionableStateResolved(p): p.sessionID
+        }
+        return sessionID.flatMap { state.session(id: $0) }
     }
 
     /// Drops a completion that was already shown, or a rediscovery of a turn

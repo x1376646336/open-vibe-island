@@ -7,6 +7,7 @@
 "settings.tab.general" = "一般";
 "settings.tab.display" = "顯示";
 "settings.tab.sound" = "聲音";
+"settings.tab.watch" = "Watch 與 Bark";
 "settings.tab.shortcuts" = "快捷鍵";
 "settings.tab.lab" = "實驗室";
 "settings.tab.about" = "關於";
@@ -236,6 +237,35 @@
 "shortcuts.hint.choose" = "選擇";
 "shortcuts.hint.confirm" = "確認";
 "shortcuts.hint.close" = "關閉";
+
+/* Settings - Bark Mobile Push */
+"settings.bark.section" = "Bark iPhone 推播";
+"settings.bark.enable" = "啟用 Bark 手機推播";
+"settings.bark.enableDesc" = "無需額外配對用戶端，直接透過 HTTPS 將核准、提問與完成事件推播至 iPhone。";
+"settings.bark.endpointSection" = "推播位址與分組";
+"settings.bark.endpointPlaceholder" = "https://api.day.app/<你的裝置Key>";
+"settings.bark.invalidEndpoint" = "請輸入包含裝置 Key 的有效 HTTPS Bark 位址（僅 localhost 允許 HTTP）。";
+"settings.bark.group" = "推播分組名稱";
+"settings.bark.soundPlaceholder" = "選填 Bark 鈴聲名稱（例如 minuet）";
+"settings.bark.deliverySection" = "離開 Mac 時傳送";
+"settings.bark.onlyAway" = "僅在離開 Mac 時推播";
+"settings.bark.awayThreshold" = "閒置判定時長";
+"settings.bark.minutes" = "%lld 分鐘";
+"settings.bark.onlyAwayDesc" = "當螢幕鎖定/休眠，或超過設定時間無鍵鼠操作時自動透過 Bark 推播至手機。";
+"settings.bark.eventsSection" = "推播事件類型";
+"settings.bark.event.approvals" = "工具核准與計畫退出請求";
+"settings.bark.event.questions" = "等待回答的提問";
+"settings.bark.event.completions" = "任務完成通知";
+"settings.bark.event.interruptions" = "等待核准中斷 / 異常提示";
+"settings.bark.encryptionSection" = "端對端加密與測試";
+"settings.bark.encryptionEnable" = "啟用 AES-256-GCM 端對端加密";
+"settings.bark.encryptionKeyPlaceholder" = "32 字元 AES-256 金鑰";
+"settings.bark.generateKey" = "隨機產生金鑰";
+"settings.bark.invalidKeyLength" = "目前金鑰為 %lld 位元組；AES-GCM 需為 16、24 或 32 位元組 UTF-8 字元。";
+"settings.bark.encryptionHint" = "已就緒（%lld 位元組 AES-GCM 金鑰）。請在 Bark App 加密設定中選擇 AES256 + GCM 並填入同一金鑰，每次推播均自動產生隨機 12 位元組 IV。";
+"settings.bark.sendTest" = "傳送測試推播";
+"settings.bark.status.sending" = "傳送中…";
+"settings.bark.status.sent" = "已傳送";
 
 /* Settings - Lab */
 "settings.lab.banner" = "實驗性功能仍在持續調校，可隨時依需求開啟或關閉。";
