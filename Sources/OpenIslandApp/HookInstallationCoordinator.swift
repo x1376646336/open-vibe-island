@@ -748,8 +748,7 @@ final class HookInstallationCoordinator {
     }
 
     func installHooksOnExtraBranch(_ directoryURL: URL, for agent: MultiConfigAgent) {
-        let binaryURL = hooksBinaryURL
-        guard binaryURL != nil else {
+        guard let binaryURL = hooksBinaryURL else {
             onStatusMessage?("Build OpenIslandHooks before installing hooks.")
             return
         }
@@ -779,13 +778,13 @@ final class HookInstallationCoordinator {
         do {
             switch agent {
             case .claude:
-                _ = try ClaudeHookInstallationManager(claudeDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+                _ = try ClaudeHookInstallationManager(claudeDirectory: directoryURL).uninstall()
             case .codex:
-                _ = try CodexHookInstallationManager(codexDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+                _ = try CodexHookInstallationManager(codexDirectory: directoryURL).uninstall()
             case .grok:
-                _ = try GrokHookInstallationManager(grokDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+                _ = try GrokHookInstallationManager(grokDirectory: directoryURL).uninstall()
             case .kimi:
-                _ = try KimiHookInstallationManager(kimiDirectory: directoryURL).uninstall(hooksBinaryURL: hooksBinaryURL)
+                _ = try KimiHookInstallationManager(kimiDirectory: directoryURL).uninstall()
             }
             onStatusMessage?("Removed \(agent.displayName) hooks from \(directoryURL.path).")
         } catch {
