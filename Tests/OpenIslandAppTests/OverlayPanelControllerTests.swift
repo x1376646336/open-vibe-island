@@ -207,8 +207,9 @@ struct OverlayPanelControllerTests {
     }
 
     @Test
-    func clickOpensActivateThePanel() {
+    func clickAndShortcutOpensActivateThePanel() {
         #expect(OverlayPanelController.shouldActivatePanel(for: .click))
+        #expect(OverlayPanelController.shouldActivatePanel(for: .shortcut))
     }
 
     @Test

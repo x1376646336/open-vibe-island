@@ -149,9 +149,9 @@ struct SettingsView: View {
             case .watch:
                 WatchSettingsPane(model: model)
             case .shortcuts:
-                PlaceholderSettingsPane(model: model, titleKey: "settings.tab.shortcuts", subtitleKey: "settings.shortcuts.comingSoon")
+                ShortcutsSettingsPane(model: model)
             case .lab:
-                PlaceholderSettingsPane(model: model, titleKey: "settings.tab.lab", subtitleKey: "settings.lab.comingSoon")
+                LabsSettingsPane(model: model)
             case .about:
                 AboutSettingsPane(model: model)
             }
@@ -1459,24 +1459,255 @@ struct WatchSettingsPane: View {
     }
 }
 
-// MARK: - Placeholder
+// MARK: - Shortcuts
 
-struct PlaceholderSettingsPane: View {
+struct ShortcutsSettingsPane: View {
     var model: AppModel
-    let titleKey: String
-    let subtitleKey: String
 
     private var lang: LanguageManager { model.lang }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Spacer()
-            Text(lang.t(subtitleKey))
-                .foregroundStyle(.secondary)
-            Spacer()
+        Form {
+            Section(lang.t("settings.shortcuts.globalSection")) {
+                Toggle(lang.t("settings.shortcuts.globalEnable"), isOn: Binding(
+                    get: { model.globalShortcutEnabled },
+                    set: { model.globalShortcutEnabled = $0 }
+                ))
+
+                if model.globalShortcutEnabled {
+                    HStack(spacing: 10) {
+                        Text(lang.t("settings.shortcuts.hotkey"))
+                        Spacer()
+                        HStack(spacing: 4) {
+                            ForEach(Array(model.globalShortcutBinding.displayTokens.enumerated()), id: \.offset) { _, token in
+                                ShortcutKeycapPill(token)
+                            }
+                        }
+                        ShortcutRecorderControl(
+                            lang: lang,
+                            binding: Binding(
+                                get: { model.globalShortcutBinding },
+                                set: { model.globalShortcutBinding = $0 }
+                            )
+                        )
+                    }
+
+                    HStack(spacing: 8) {
+                        Text(lang.t("settings.shortcuts.presets"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        ForEach(GlobalShortcutBinding.presets, id: \.self) { preset in
+                            Button(preset.displayString) {
+                                model.globalShortcutBinding = preset
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .tint(model.globalShortcutBinding == preset ? .accentColor : nil)
+                        }
+                        if model.globalShortcutBinding != .defaultToggle {
+                            Button(lang.t("settings.shortcuts.reset")) {
+                                model.resetGlobalShortcutToDefault()
+                            }
+                            .buttonStyle(.borderless)
+                            .controlSize(.small)
+                        }
+                    }
+
+                    if !model.isGlobalShortcutRegistered {
+                        Label(lang.t("settings.shortcuts.registrationFailed"), systemImage: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+
+            Section(lang.t("settings.shortcuts.panelSection")) {
+                Toggle(lang.t("settings.shortcuts.panelEnable"), isOn: Binding(
+                    get: { model.keyboardNavigationEnabled },
+                    set: { model.keyboardNavigationEnabled = $0 }
+                ))
+
+                Toggle(lang.t("settings.shortcuts.optionHints"), isOn: Binding(
+                    get: { model.showOptionKeycapHints },
+                    set: { model.showOptionKeycapHints = $0 }
+                ))
+                .disabled(!model.keyboardNavigationEnabled)
+            }
+
+            Section(lang.t("settings.shortcuts.referenceSection")) {
+                shortcutReferenceRow(keycaps: ["↑", "↓", "⇥"], title: lang.t("settings.shortcuts.ref.navigate"))
+                shortcutReferenceRow(keycaps: ["1–9"], title: lang.t("settings.shortcuts.ref.choose"))
+                shortcutReferenceRow(keycaps: ["⏎"], title: lang.t("settings.shortcuts.ref.confirm"))
+                shortcutReferenceRow(keycaps: ["Esc"], title: lang.t("settings.shortcuts.ref.close"))
+                shortcutReferenceRow(keycaps: ["⌥"], title: lang.t("settings.shortcuts.ref.hints"))
+            }
         }
-        .frame(maxWidth: .infinity)
-        .navigationTitle(lang.t(titleKey))
+        .formStyle(.grouped)
+        .navigationTitle(lang.t("settings.tab.shortcuts"))
+    }
+
+    private func shortcutReferenceRow(keycaps: [String], title: String) -> some View {
+        HStack {
+            Text(title)
+            Spacer()
+            HStack(spacing: 4) {
+                ForEach(keycaps, id: \.self) { token in
+                    ShortcutKeycapPill(token)
+                }
+            }
+        }
+    }
+}
+
+private struct ShortcutKeycapPill: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(Color.white.opacity(0.10))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.75)
+            )
+    }
+}
+
+private struct ShortcutRecorderControl: View {
+    var lang: LanguageManager
+    @Binding var binding: GlobalShortcutBinding
+
+    @State private var isRecording = false
+    @State private var monitor: Any?
+
+    var body: some View {
+        Button {
+            if isRecording {
+                stopRecording()
+            } else {
+                startRecording()
+            }
+        } label: {
+            Text(isRecording ? lang.t("settings.shortcuts.recording") : lang.t("settings.shortcuts.record"))
+                .frame(minWidth: 92)
+        }
+        .buttonStyle(.bordered)
+        .tint(isRecording ? .orange : nil)
+        .onDisappear {
+            stopRecording()
+        }
+    }
+
+    private func startRecording() {
+        stopRecording()
+        isRecording = true
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated {
+                if event.keyCode == 53 { // Esc cancels recording
+                    self.stopRecording()
+                    return nil
+                }
+                guard let captured = GlobalShortcutBinding.from(
+                    keyCode: event.keyCode,
+                    cocoaModifiers: event.modifierFlags
+                ) else {
+                    return nil
+                }
+                self.binding = captured
+                self.stopRecording()
+                return nil
+            }
+        }
+    }
+
+    private func stopRecording() {
+        if let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+        isRecording = false
+    }
+}
+
+// MARK: - Labs
+
+struct LabsSettingsPane: View {
+    var model: AppModel
+
+    private var lang: LanguageManager { model.lang }
+
+    var body: some View {
+        Form {
+            Section {
+                Label(lang.t("settings.lab.banner"), systemImage: "flask.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(lang.t("settings.lab.subagentSection")) {
+                Toggle(isOn: Binding(
+                    get: { model.notifyOnSubagentCompletion },
+                    set: { model.notifyOnSubagentCompletion = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("settings.lab.notifySubagentCompletion"))
+                        Text(lang.t("settings.lab.notifySubagentCompletionDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { model.expandSubagentsByDefault },
+                    set: { model.expandSubagentsByDefault = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("settings.lab.expandSubagentsDefault"))
+                        Text(lang.t("settings.lab.expandSubagentsDefaultDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Toggle(isOn: Binding(
+                    get: { model.preferAutoModeForPlanApproval },
+                    set: { model.preferAutoModeForPlanApproval = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("settings.lab.preferAutoPlan"))
+                        Text(lang.t("settings.lab.preferAutoPlanDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            Section(lang.t("settings.lab.surfaceSection")) {
+                Toggle(isOn: Binding(
+                    get: { model.translucentIslandSurface },
+                    set: { model.translucentIslandSurface = $0 }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("settings.lab.translucentSurface"))
+                        Text(lang.t("settings.lab.translucentSurfaceDesc"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle(lang.t("settings.tab.lab"))
     }
 }
 

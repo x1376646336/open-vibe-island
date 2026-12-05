@@ -152,15 +152,16 @@ final class OverlayUICoordinator {
 
     // MARK: - Overlay transitions
 
-    func toggleOverlay() {
+    func toggleOverlay(reason: NotchOpenReason = .click) {
         if notchStatus == .closed {
-            notchOpen(reason: .click)
+            notchOpen(reason: reason)
         } else {
             notchClose()
         }
     }
 
     func notchOpen(reason: NotchOpenReason, surface: IslandSurface = .sessionList()) {
+        appModel?.hasUsedKeyboardNavigation = (reason == .shortcut)
         transitionOverlay(
             to: .opened,
             reason: reason,
@@ -193,6 +194,8 @@ final class OverlayUICoordinator {
             afterStateChange: { [weak self] in
                 self?.autoCollapseSurfaceHasBeenEntered = false
                 self?.isPointerInsideIslandSurface = false
+                self?.appModel?.isOptionKeyPressed = false
+                self?.appModel?.hasUsedKeyboardNavigation = false
                 self?.appModel?.measuredNotificationContentHeight = 0
                 self?.appModel?.replayQueuedNotifications()
             }

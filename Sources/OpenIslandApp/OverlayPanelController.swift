@@ -47,7 +47,7 @@ final class OverlayPanelController {
     }
 
     nonisolated static func shouldActivatePanel(for reason: NotchOpenReason?) -> Bool {
-        reason == .click
+        reason == .click || reason == .shortcut
     }
 
     func availableDisplayOptions() -> [OverlayDisplayOption] {
@@ -80,6 +80,7 @@ final class OverlayPanelController {
     func hide() {
         panel?.ignoresMouseEvents = true
         panel?.acceptsMouseMovedEvents = false
+        model?.setOptionKeyPressed(false)
     }
 
     func setInteractive(_ interactive: Bool) {
@@ -268,6 +269,26 @@ final class OverlayPanelController {
             self?.handleMouseMoved(location)
         } mouseDownHandler: { [weak self] location, isLocalEvent in
             self?.handleMouseDown(location, isLocalEvent: isLocalEvent)
+        } keyDownHandler: { [weak self] event in
+            guard let self,
+                  let model = self.model,
+                  let panel = self.panel,
+                  panel.isVisible,
+                  model.notchStatus == .opened,
+                  event.window === panel else {
+                return false
+            }
+            let isEditing = panel.firstResponder is NSTextView
+            let input = IslandKeyboardInput(
+                keyCode: event.keyCode,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifiers: ShortcutModifiers(cocoaFlags: event.modifierFlags),
+                isEditingTextInput: isEditing
+            )
+            return model.handlePanelKeyInput(input)
+        } optionKeyHandler: { [weak self] isPressed in
+            guard let self, let model = self.model else { return }
+            model.setOptionKeyPressed(isPressed)
         }
     }
 
@@ -913,23 +934,29 @@ final class NotchEventMonitors {
     private var localMoveMonitor: Any?
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
+    private var localKeyMonitor: Any?
+    private var localFlagsMonitor: Any?
+    private var globalFlagsMonitor: Any?
     private var lastMoveTime: TimeInterval = 0
     private var trailingMoveWorkItem: DispatchWorkItem?
     private var mouseMoveHandler: (@MainActor @Sendable (NSPoint) -> Void)?
+    private var keyDownHandler: (@MainActor (NSEvent) -> Bool)?
+    private var optionKeyHandler: (@MainActor @Sendable (Bool) -> Void)?
 
     var isActive: Bool { globalMoveMonitor != nil }
 
     /// Registers throttled mouse-move monitors (with trailing-edge delivery so
-    /// fast flicks that come to rest on the notch are never dropped) plus click
-    /// monitors for both event destinations. The click handler receives
-    /// `isLocalEvent: true` from the local monitor (event delivered to this app)
-    /// and `false` from the global monitor (event delivered to another app,
-    /// observe-only).
+    /// fast flicks that come to rest on the notch are never dropped), click
+    /// monitors, plus panel keyboard/modifier monitors.
     func start(
         mouseMoveHandler: @MainActor @escaping @Sendable (NSPoint) -> Void,
-        mouseDownHandler: @MainActor @escaping @Sendable (NSPoint, _ isLocalEvent: Bool) -> Void
+        mouseDownHandler: @MainActor @escaping @Sendable (NSPoint, _ isLocalEvent: Bool) -> Void,
+        keyDownHandler: (@MainActor (NSEvent) -> Bool)? = nil,
+        optionKeyHandler: (@MainActor @Sendable (Bool) -> Void)? = nil
     ) {
         self.mouseMoveHandler = mouseMoveHandler
+        self.keyDownHandler = keyDownHandler
+        self.optionKeyHandler = optionKeyHandler
 
         globalMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
             let location = NSEvent.mouseLocation
@@ -955,6 +982,29 @@ final class NotchEventMonitors {
             let location = NSEvent.mouseLocation
             Task { @MainActor in mouseDownHandler(location, true) }
             return event
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let handled = MainActor.assumeIsolated {
+                self.keyDownHandler?(event) ?? false
+            }
+            return handled ? nil : event
+        }
+
+        localFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            let isOption = event.modifierFlags.contains(.option)
+            MainActor.assumeIsolated {
+                self?.optionKeyHandler?(isOption)
+            }
+            return event
+        }
+
+        globalFlagsMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] _ in
+            let isOption = NSEvent.modifierFlags.contains(.option)
+            Task { @MainActor [weak self] in
+                self?.optionKeyHandler?(isOption)
+            }
         }
     }
 
@@ -990,14 +1040,22 @@ final class NotchEventMonitors {
         trailingMoveWorkItem?.cancel()
         trailingMoveWorkItem = nil
         mouseMoveHandler = nil
+        keyDownHandler = nil
+        optionKeyHandler = nil
         if let m = globalMoveMonitor { NSEvent.removeMonitor(m) }
         if let m = localMoveMonitor { NSEvent.removeMonitor(m) }
         if let m = globalClickMonitor { NSEvent.removeMonitor(m) }
         if let m = localClickMonitor { NSEvent.removeMonitor(m) }
+        if let m = localKeyMonitor { NSEvent.removeMonitor(m) }
+        if let m = localFlagsMonitor { NSEvent.removeMonitor(m) }
+        if let m = globalFlagsMonitor { NSEvent.removeMonitor(m) }
         globalMoveMonitor = nil
         localMoveMonitor = nil
         globalClickMonitor = nil
         localClickMonitor = nil
+        localKeyMonitor = nil
+        localFlagsMonitor = nil
+        globalFlagsMonitor = nil
     }
 }
 

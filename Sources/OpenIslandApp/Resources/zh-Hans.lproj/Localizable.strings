@@ -214,9 +214,41 @@
 "setup.hookWatcher.rateLimitedMessage" = "其他工具短时间内多次覆盖了 Open Island 的 Hooks，已暂停自动恢复。请检查 CC Switch 等配置管理工具后再重试。";
 "setup.hookWatcher.retry" = "重新修复";
 
-/* Settings - Placeholder */
-"settings.shortcuts.comingSoon" = "快捷键设置即将推出。";
-"settings.lab.comingSoon" = "实验性功能即将推出。";
+/* Settings - Shortcuts */
+"settings.shortcuts.globalSection" = "全局快捷键";
+"settings.shortcuts.globalEnable" = "随时一键唤起 / 收起灵动岛";
+"settings.shortcuts.hotkey" = "快捷键";
+"settings.shortcuts.record" = "录制…";
+"settings.shortcuts.recording" = "请按下组合键…";
+"settings.shortcuts.reset" = "恢复默认";
+"settings.shortcuts.presets" = "常用预设";
+"settings.shortcuts.registrationFailed" = "当前快捷键已被系统或其他应用占用，请更换组合键。";
+"settings.shortcuts.panelSection" = "面板内纯键盘操作";
+"settings.shortcuts.panelEnable" = "启用面板键盘导航";
+"settings.shortcuts.optionHints" = "长按 ⌥ Option 显示按键角标";
+"settings.shortcuts.referenceSection" = "键盘操作说明";
+"settings.shortcuts.ref.navigate" = "切换选中会话";
+"settings.shortcuts.ref.choose" = "快速审批或选择选项";
+"settings.shortcuts.ref.confirm" = "确认审批 / 提交 / 跳转";
+"settings.shortcuts.ref.close" = "收起灵动岛";
+"settings.shortcuts.ref.hints" = "显示键帽角标提示";
+"shortcuts.hint.navigate" = "切换";
+"shortcuts.hint.choose" = "选择";
+"shortcuts.hint.confirm" = "确认";
+"shortcuts.hint.close" = "关闭";
+
+/* Settings - Lab */
+"settings.lab.banner" = "实验性功能仍在持续调优，可随时按需开启或关闭。";
+"settings.lab.subagentSection" = "子代理与计划模式";
+"settings.lab.notifySubagentCompletion" = "子代理完成时单独推送通知";
+"settings.lab.notifySubagentCompletionDesc" = "开启后，子代理回合完成也会触发完成弹窗提醒；关闭时仅主会话提醒。";
+"settings.lab.expandSubagentsDefault" = "默认展开主会话下的子代理";
+"settings.lab.expandSubagentsDefaultDesc" = "开启后，存在子代理的会话行展开详情时将自动展开子代理列表。";
+"settings.lab.preferAutoPlan" = "计划退出审批默认推荐 Auto Mode";
+"settings.lab.preferAutoPlanDesc" = "在 ExitPlanMode 卡片中优先高亮自动模式，并由 ⏎ 键直接确认。";
+"settings.lab.surfaceSection" = "实验性视觉效果";
+"settings.lab.translucentSurface" = "磨砂半透明背景材质";
+"settings.lab.translucentSurfaceDesc" = "为展开面板与外接屏胶囊启用深色 HUD 毛玻璃背景效果。";
 
 /* Settings - About */
 "settings.about.version" = "版本 %@";

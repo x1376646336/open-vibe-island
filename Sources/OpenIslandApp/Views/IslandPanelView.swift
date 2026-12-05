@@ -296,7 +296,8 @@ struct IslandPanelView: View {
             height: closedNotchHeight,
             physicalNotchWidth: layout == .macbook ? physicalNotchWidth : 0,
             minWidth: 70,
-            background: model.islandBackgroundStyle.color
+            background: model.islandBackgroundStyle.color,
+            translucent: model.translucentIslandSurface && layout == .external
         )
     }
 
@@ -320,14 +321,23 @@ struct IslandPanelView: View {
         closedPill: V6ClosedPill
     ) -> some View {
         let shape = transitionSurfaceShape
-        shape
-            .fill(model.islandBackgroundStyle.color)
-            .overlay {
-                shape.stroke(
-                    Color.white.opacity(usesOpenedVisualState ? model.islandBackgroundStyle.openedEdgeStrokeOpacity : 0),
-                    lineWidth: 1
-                )
+        ZStack {
+            if model.translucentIslandSurface {
+                IslandTranslucentBlurView()
+                    .clipShape(shape)
+                shape
+                    .fill(model.islandBackgroundStyle.color.opacity(0.68))
+            } else {
+                shape
+                    .fill(model.islandBackgroundStyle.color)
             }
+        }
+        .overlay {
+            shape.stroke(
+                Color.white.opacity(usesOpenedVisualState ? model.islandBackgroundStyle.openedEdgeStrokeOpacity : 0),
+                lineWidth: 1
+            )
+        }
             .frame(
                 width: usesOpenedVisualState ? openedWidth : closedPill.resolvedWidth,
                 height: usesOpenedVisualState ? openedHeight : closedPill.resolvedHeight
@@ -599,17 +609,62 @@ struct IslandPanelView: View {
                         bulkApprovalBar
                     }
 
-                    ScrollView(.vertical) {
-                        sessionRowsContent(referenceDate: referenceDate)
+                    ScrollViewReader { scrollProxy in
+                        ScrollView(.vertical) {
+                            sessionRowsContent(referenceDate: referenceDate)
+                        }
+                        .scrollIndicators(.hidden)
+                        .scrollBounceBehavior(.basedOnSize)
+                        .onChange(of: model.selectedSessionID) { _, newID in
+                            guard model.hasUsedKeyboardNavigation, let newID else { return }
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                scrollProxy.scrollTo(newID, anchor: .center)
+                            }
+                        }
                     }
-                    .scrollIndicators(.hidden)
-                    .scrollBounceBehavior(.basedOnSize)
 
                     sessionPanelFooter
                 }
                 .padding(.vertical, 2)
             }
         }
+    }
+
+    @ViewBuilder
+    private func makeSessionRow(
+        _ session: AgentSession,
+        referenceDate: Date,
+        isActionable: Bool,
+        presentation: IslandSessionRow.Presentation = .list
+    ) -> some View {
+        let isFocusedRow = model.selectedSessionID == session.id
+            || (isNotificationMode && session.id == actionableSessionID)
+        IslandSessionRow(
+            session: session,
+            childSubagents: model.childSubagentSessions(for: session.id),
+            referenceDate: referenceDate,
+            stateIndicator: model.islandSessionStateIndicator,
+            completedStaleThreshold: model.completedStaleThreshold.seconds,
+            isActionable: isActionable,
+            useDrawingGroup: model.notchStatus == .opened,
+            isInteractive: model.notchStatus == .opened,
+            presentation: presentation,
+            sideInset: sessionListSideInset,
+            lang: model.lang,
+            isKeyboardSelected: presentation == .list && model.hasUsedKeyboardNavigation && model.selectedSessionID == session.id,
+            expandSubagentsByDefault: model.expandSubagentsByDefault,
+            preferAutoModeForPlanApproval: model.preferAutoModeForPlanApproval,
+            showKeycapHints: model.showsKeycapHintsOverlay && isFocusedRow,
+            keyboardEvent: model.latestKeyboardEvent,
+            onApprove: { model.approvePermission(for: session.id, action: $0) },
+            onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
+            onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
+                ? { model.replyToSession(session, text: $0) } : nil,
+            onJump: { model.jumpToSession(session) },
+            onDismiss: presentation == .list && session.isRemote ? { model.dismissSession(session.id) } : nil,
+            onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
+        )
+        .id(presentation == .notification ? notificationCardIdentity(for: session) : session.id)
     }
 
     @ViewBuilder
@@ -620,26 +675,12 @@ struct IslandPanelView: View {
             }
 
             if isNotificationMode, let session = model.activeIslandCardSession {
-                IslandSessionRow(
-                    session: session,
-                    childSubagents: model.childSubagentSessions(for: session.id),
+                makeSessionRow(
+                    session,
                     referenceDate: referenceDate,
-                    stateIndicator: model.islandSessionStateIndicator,
-                    completedStaleThreshold: model.completedStaleThreshold.seconds,
                     isActionable: true,
-                    useDrawingGroup: model.notchStatus == .opened,
-                    isInteractive: model.notchStatus == .opened,
-                    presentation: .notification,
-                    sideInset: sessionListSideInset,
-                    lang: model.lang,
-                    onApprove: { model.approvePermission(for: session.id, action: $0) },
-                    onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
-                    onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
-                        ? { model.replyToSession(session, text: $0) } : nil,
-                    onJump: { model.jumpToSession(session) },
-                    onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
+                    presentation: .notification
                 )
-                .id(notificationCardIdentity(for: session))
 
                 if model.allSessions.count > 1 {
                     Button {
@@ -657,35 +698,7 @@ struct IslandPanelView: View {
                     .buttonStyle(.plain)
                 }
             } else {
-                ForEach(model.islandSessionSections) { section in
-                    VStack(alignment: .leading, spacing: 0) {
-                        if model.islandSessionGroup != .none {
-                            sessionSectionHeader(section)
-                        }
-
-                        ForEach(section.sessions) { session in
-                            IslandSessionRow(
-                                session: session,
-                                childSubagents: model.childSubagentSessions(for: session.id),
-                                referenceDate: referenceDate,
-                                stateIndicator: model.islandSessionStateIndicator,
-                                completedStaleThreshold: model.completedStaleThreshold.seconds,
-                                isActionable: session.phase.requiresAttention || session.id == actionableSessionID,
-                                useDrawingGroup: model.notchStatus == .opened,
-                                isInteractive: model.notchStatus == .opened,
-                                sideInset: sessionListSideInset,
-                                lang: model.lang,
-                                onApprove: { model.approvePermission(for: session.id, action: $0) },
-                                onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
-                                onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
-                                    ? { model.replyToSession(session, text: $0) } : nil,
-                                onJump: { model.jumpToSession(session) },
-                                onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil,
-                                onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
-                            )
-                        }
-                    }
-                }
+                sessionRowsContent(referenceDate: referenceDate)
             }
 
             if !isNotificationMode {
@@ -716,24 +729,10 @@ struct IslandPanelView: View {
                 }
 
                 ForEach(section.sessions) { session in
-                    IslandSessionRow(
-                        session: session,
-                        childSubagents: model.childSubagentSessions(for: session.id),
+                    makeSessionRow(
+                        session,
                         referenceDate: referenceDate,
-                        stateIndicator: model.islandSessionStateIndicator,
-                        completedStaleThreshold: model.completedStaleThreshold.seconds,
-                        isActionable: session.phase.requiresAttention || session.id == actionableSessionID,
-                        useDrawingGroup: model.notchStatus == .opened,
-                        isInteractive: model.notchStatus == .opened,
-                        sideInset: sessionListSideInset,
-                        lang: model.lang,
-                        onApprove: { model.approvePermission(for: session.id, action: $0) },
-                        onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
-                        onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
-                            ? { model.replyToSession(session, text: $0) } : nil,
-                        onJump: { model.jumpToSession(session) },
-                        onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil,
-                        onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
+                        isActionable: session.phase.requiresAttention || session.id == actionableSessionID
                     )
                 }
             }
@@ -800,13 +799,42 @@ struct IslandPanelView: View {
         }
     }
 
+    @ViewBuilder
     private var sessionPanelFooter: some View {
-        Color.clear
-            .frame(height: 10)
-        .overlay(alignment: .top) {
-            Rectangle()
-                .fill(.white.opacity(0.055))
-                .frame(height: 1)
+        if model.showsKeycapHintsOverlay {
+            HStack(spacing: 12) {
+                keyboardFooterItem("↑↓", label: model.lang.t("shortcuts.hint.navigate"))
+                keyboardFooterItem("1-9", label: model.lang.t("shortcuts.hint.choose"))
+                keyboardFooterItem("⏎", label: model.lang.t("shortcuts.hint.confirm"))
+                keyboardFooterItem("Esc", label: model.lang.t("shortcuts.hint.close"))
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, sessionListSideInset)
+            .padding(.vertical, 6)
+            .background(Color.white.opacity(0.03))
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(.white.opacity(0.08))
+                    .frame(height: 1)
+            }
+        } else {
+            Color.clear
+                .frame(height: 10)
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(.white.opacity(0.055))
+                        .frame(height: 1)
+                }
+        }
+    }
+
+    private func keyboardFooterItem(_ keycap: String, label: String) -> some View {
+        HStack(spacing: 4) {
+            KeycapHintBadge(keycap)
+            Text(label)
+                .font(.system(size: 9.8, weight: .medium))
+                .foregroundStyle(V6Palette.paper.opacity(0.55))
+                .lineLimit(1)
         }
     }
 
@@ -1324,6 +1352,11 @@ private struct IslandSessionRow: View {
     var presentation: IslandSessionRowPresentation = .list
     var sideInset: CGFloat = 16
     var lang: LanguageManager = .shared
+    var isKeyboardSelected: Bool = false
+    var expandSubagentsByDefault: Bool = false
+    var preferAutoModeForPlanApproval: Bool = false
+    var showKeycapHints: Bool = false
+    var keyboardEvent: PanelKeyboardEvent? = nil
     var onApprove: ((ApprovalAction) -> Void)?
     var onAnswer: ((QuestionPromptResponse) -> Void)?
     var onReply: ((String) -> Void)?
@@ -1394,9 +1427,9 @@ private struct IslandSessionRow: View {
                 .frame(height: 1)
         }
         .overlay(alignment: .leading) {
-            if showsLeadingStatusBar {
+            if showsLeadingStatusBar || isKeyboardSelected {
                 RoundedRectangle(cornerRadius: 999, style: .continuous)
-                    .fill(statusTint(for: presence))
+                    .fill(isKeyboardSelected ? Color.accentColor : statusTint(for: presence))
                     .frame(width: 3)
                     .padding(.vertical, showsDetail ? 10 : 8)
                     .padding(.leading, 14)
@@ -1411,10 +1444,20 @@ private struct IslandSessionRow: View {
             guard isInteractive, allowsRowHoverHighlight else { return }
             isHighlighted = hovering
         }
+        .onAppear {
+            if expandSubagentsByDefault && totalSubagentCount > 0 {
+                isSubagentsExpanded = true
+            }
+        }
+        .onChange(of: expandSubagentsByDefault) { _, expanded in
+            if expanded && totalSubagentCount > 0 {
+                isSubagentsExpanded = true
+            }
+        }
         .onChange(of: isInteractive) { _, interactive in
             if !interactive {
                 detailOverride = nil
-                isSubagentsExpanded = false
+                isSubagentsExpanded = expandSubagentsByDefault && totalSubagentCount > 0
             }
         }
     }
@@ -1924,23 +1967,43 @@ private struct IslandSessionRow: View {
             )
 
             HStack(spacing: 8) {
-                Button(session.permissionRequest?.secondaryActionTitle ?? lang.t("approval.deny")) { onApprove?(.deny) }
-                    .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
-                Button(session.permissionRequest?.primaryActionTitle ?? lang.t("approval.allowOnce")) { onApprove?(.allowOnce) }
-                    .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
+                Button {
+                    onApprove?(.deny)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(session.permissionRequest?.secondaryActionTitle ?? lang.t("approval.deny"))
+                        if showKeycapHints { KeycapHintBadge("1") }
+                    }
+                }
+                .buttonStyle(IslandActionButtonStyle(kind: .secondary, expands: true))
+
+                Button {
+                    onApprove?(.allowOnce)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(session.permissionRequest?.primaryActionTitle ?? lang.t("approval.allowOnce"))
+                        if showKeycapHints { KeycapHintBadge("2") }
+                    }
+                }
+                .buttonStyle(IslandActionButtonStyle(kind: .warning, expands: true))
             }
 
             if session.tool.supportsUpdatedPermissions {
                 let suggestions = session.permissionRequest?.suggestedUpdates ?? []
                 if !suggestions.isEmpty {
-                    ForEach(Array(suggestions.prefix(2).enumerated()), id: \.offset) { _, update in
-                        Button(update.displayLabel) {
+                    ForEach(Array(suggestions.prefix(2).enumerated()), id: \.offset) { index, update in
+                        Button {
                             onApprove?(.allowWithUpdates([update]))
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(update.displayLabel)
+                                if showKeycapHints && index == 0 { KeycapHintBadge("3") }
+                            }
                         }
                         .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
                     }
                 } else if let toolName = session.permissionRequest?.toolName {
-                    Button(lang.t("approval.alwaysAllow", toolName)) {
+                    Button {
                         let rule = ClaudePermissionRuleValue(toolName: toolName)
                         let update = ClaudePermissionUpdate.addRules(
                             destination: .session,
@@ -1948,6 +2011,11 @@ private struct IslandSessionRow: View {
                             behavior: .allow
                         )
                         onApprove?(.allowWithUpdates([update]))
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(lang.t("approval.alwaysAllow", toolName))
+                            if showKeycapHints { KeycapHintBadge("3") }
+                        }
                     }
                     .buttonStyle(IslandActionButtonStyle(kind: .primary, expands: true))
                 }
@@ -2002,7 +2070,8 @@ private struct IslandSessionRow: View {
                 exitPlanModeButton(
                     title: lang.t("exitPlan.manualApprove"),
                     subtitle: lang.t("exitPlan.manualApproveDesc"),
-                    kind: .warning
+                    kind: preferAutoModeForPlanApproval ? .primary : .warning,
+                    keycap: showKeycapHints ? (preferAutoModeForPlanApproval ? "1" : "1 / ⏎") : nil
                 ) {
                     onApprove?(.allowWithUpdates([
                         .setMode(destination: .session, mode: .default)
@@ -2012,7 +2081,8 @@ private struct IslandSessionRow: View {
                 exitPlanModeButton(
                     title: lang.t("exitPlan.autoMode"),
                     subtitle: lang.t("exitPlan.autoModeDesc"),
-                    kind: .primary
+                    kind: preferAutoModeForPlanApproval ? .warning : .primary,
+                    keycap: showKeycapHints ? (preferAutoModeForPlanApproval ? "2 / ⏎" : "2") : nil
                 ) {
                     onApprove?(.allowWithUpdates([
                         .setMode(destination: .session, mode: .auto)
@@ -2022,7 +2092,8 @@ private struct IslandSessionRow: View {
                 exitPlanModeButton(
                     title: lang.t("exitPlan.bypass"),
                     subtitle: lang.t("exitPlan.bypassDesc"),
-                    kind: .primary
+                    kind: .primary,
+                    keycap: showKeycapHints ? "3" : nil
                 ) {
                     onApprove?(.allowWithUpdates([
                         .setMode(destination: .session, mode: .bypassPermissions)
@@ -2064,6 +2135,7 @@ private struct IslandSessionRow: View {
         title: String,
         subtitle: String,
         kind: IslandActionButtonStyle.Kind,
+        keycap: String? = nil,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -2078,6 +2150,9 @@ private struct IslandSessionRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if let keycap {
+                    KeycapHintBadge(keycap)
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -2105,8 +2180,11 @@ private struct IslandSessionRow: View {
 
     private var questionActionBody: some View {
         StructuredQuestionPromptView(
+            sessionID: session.id,
             prompt: session.questionPrompt,
             lang: lang,
+            showKeycapHints: showKeycapHints,
+            keyboardEvent: keyboardEvent,
             onAnswer: { onAnswer?($0) }
         )
     }
@@ -2331,11 +2409,12 @@ private struct IslandSessionRow: View {
             return Color.clear
         }
 
-        let base = isHighlighted ? Color.white.opacity(isActionable ? 0.06 : 0.04) : Color.clear
+        let highlighted = isHighlighted || isKeyboardSelected
+        let base = highlighted ? Color.white.opacity(isActionable || isKeyboardSelected ? 0.065 : 0.04) : Color.clear
         guard stateIndicator == .tint else { return base }
 
         let tintOpacity: Double
-        if isHighlighted {
+        if highlighted {
             tintOpacity = isActionable ? 0.16 : 0.11
         } else {
             tintOpacity = presence == .inactive ? 0.035 : 0.075
@@ -2458,8 +2537,11 @@ private struct IslandSessionRow: View {
 }
 
 private struct StructuredQuestionPromptView: View {
+    let sessionID: String
     let prompt: QuestionPrompt?
     var lang: LanguageManager = .shared
+    var showKeycapHints: Bool = false
+    var keyboardEvent: PanelKeyboardEvent? = nil
     let onAnswer: (QuestionPromptResponse) -> Void
 
     @State private var selections: [String: Set<String>] = [:]
@@ -2487,8 +2569,15 @@ private struct StructuredQuestionPromptView: View {
 
                 quickReplyField
 
-                Button(submitButtonTitle) {
+                Button {
                     submitAnswer()
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(submitButtonTitle)
+                        if showKeycapHints && canSubmit {
+                            KeycapHintBadge("⏎")
+                        }
+                    }
                 }
                 .buttonStyle(IslandActionButtonStyle(kind: canSubmit ? .primary : .secondary, expands: true))
                 .disabled(!canSubmit)
@@ -2505,6 +2594,22 @@ private struct StructuredQuestionPromptView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(.white.opacity(0.05))
         )
+        .onChange(of: keyboardEvent?.id) { _, _ in
+            guard let event = keyboardEvent, event.sessionID == sessionID else { return }
+            switch event.kind {
+            case let .selectQuestionOption(index):
+                let targetQuestion = structuredQuestions.first { selectedLabels(for: $0).isEmpty }
+                    ?? structuredQuestions.first
+                guard let question = targetQuestion,
+                      index >= 0,
+                      index < question.options.count else { return }
+                toggle(option: question.options[index].label, for: question)
+            case .submitQuestion:
+                if canSubmit {
+                    submitAnswer()
+                }
+            }
+        }
     }
 
     // MARK: - Per-question row
@@ -3144,5 +3249,29 @@ private struct DismissButton: View {
         }
         .buttonStyle(.plain)
         .onHover { isHovered = $0 }
+    }
+}
+
+private struct KeycapHintBadge: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(.black.opacity(0.38))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(.white.opacity(0.24), lineWidth: 0.75)
+            )
     }
 }

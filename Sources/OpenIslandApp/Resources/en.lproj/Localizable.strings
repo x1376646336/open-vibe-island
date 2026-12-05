@@ -214,9 +214,41 @@
 "setup.hookWatcher.rateLimitedMessage" = "Another tool repeatedly overwrote Open Island hooks, so auto-repair was paused. Check CC Switch or other hook managers, then retry.";
 "setup.hookWatcher.retry" = "Retry Repair";
 
-/* Settings - Placeholder */
-"settings.shortcuts.comingSoon" = "Keyboard shortcuts coming soon.";
-"settings.lab.comingSoon" = "Experimental features coming soon.";
+/* Settings - Shortcuts */
+"settings.shortcuts.globalSection" = "Global Hotkey";
+"settings.shortcuts.globalEnable" = "Toggle Island from Anywhere";
+"settings.shortcuts.hotkey" = "Shortcut";
+"settings.shortcuts.record" = "Record…";
+"settings.shortcuts.recording" = "Press shortcut…";
+"settings.shortcuts.reset" = "Reset Default";
+"settings.shortcuts.presets" = "Quick Presets";
+"settings.shortcuts.registrationFailed" = "Shortcut could not be registered (already reserved by another app).";
+"settings.shortcuts.panelSection" = "Panel Keyboard Control";
+"settings.shortcuts.panelEnable" = "Enable Keyboard Navigation";
+"settings.shortcuts.optionHints" = "Hold ⌥ Option to Preview Keycaps";
+"settings.shortcuts.referenceSection" = "Keyboard Reference";
+"settings.shortcuts.ref.navigate" = "Cycle Sessions";
+"settings.shortcuts.ref.choose" = "Quick Choose / Approve";
+"settings.shortcuts.ref.confirm" = "Approve / Submit / Jump";
+"settings.shortcuts.ref.close" = "Close Panel";
+"settings.shortcuts.ref.hints" = "Preview Keycap Hints";
+"shortcuts.hint.navigate" = "Navigate";
+"shortcuts.hint.choose" = "Choose";
+"shortcuts.hint.confirm" = "Confirm";
+"shortcuts.hint.close" = "Close";
+
+/* Settings - Lab */
+"settings.lab.banner" = "Experimental features are under active refinement and can be toggled at any time.";
+"settings.lab.subagentSection" = "Subagents & Plan Mode";
+"settings.lab.notifySubagentCompletion" = "Notify on Subagent Completions";
+"settings.lab.notifySubagentCompletionDesc" = "Show completion popups for child subagent turns in addition to main sessions.";
+"settings.lab.expandSubagentsDefault" = "Expand Child Subagents by Default";
+"settings.lab.expandSubagentsDefaultDesc" = "Automatically unfold nested subagent rows under parent sessions when opened.";
+"settings.lab.preferAutoPlan" = "Prefer Auto Mode on ExitPlanMode";
+"settings.lab.preferAutoPlanDesc" = "Make Auto Mode the highlighted default action and ⏎ target for plan approvals.";
+"settings.lab.surfaceSection" = "Experimental Surface";
+"settings.lab.translucentSurface" = "Translucent Frosted Glass Surface";
+"settings.lab.translucentSurfaceDesc" = "Blend the opened island and external top-bar pill with a dark HUD vibrancy layer.";
 
 /* Settings - About */
 "settings.about.version" = "Version %@";

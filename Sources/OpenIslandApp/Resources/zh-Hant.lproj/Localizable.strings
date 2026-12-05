@@ -214,9 +214,41 @@
 "setup.hookWatcher.rateLimitedMessage" = "其他工具在短時間內多次覆寫了 Open Island 的 Hooks，已暫停自動修復。請檢查 CC Switch 等設定管理工具後再重試。";
 "setup.hookWatcher.retry" = "重新修復";
 
-/* Settings - Placeholder */
-"settings.shortcuts.comingSoon" = "快捷鍵設定即將推出。";
-"settings.lab.comingSoon" = "實驗性功能即將推出。";
+/* Settings - Shortcuts */
+"settings.shortcuts.globalSection" = "全域快捷鍵";
+"settings.shortcuts.globalEnable" = "隨時一鍵喚起 / 收起靈動島";
+"settings.shortcuts.hotkey" = "快捷鍵";
+"settings.shortcuts.record" = "錄製…";
+"settings.shortcuts.recording" = "請按下組合鍵…";
+"settings.shortcuts.reset" = "恢復預設";
+"settings.shortcuts.presets" = "常用預設";
+"settings.shortcuts.registrationFailed" = "目前快捷鍵已被系統或其他應用程式佔用，請更換組合鍵。";
+"settings.shortcuts.panelSection" = "面板內純鍵盤操作";
+"settings.shortcuts.panelEnable" = "啟用面板鍵盤導覽";
+"settings.shortcuts.optionHints" = "長按 ⌥ Option 顯示按鍵角標";
+"settings.shortcuts.referenceSection" = "鍵盤操作說明";
+"settings.shortcuts.ref.navigate" = "切換選取的工作階段";
+"settings.shortcuts.ref.choose" = "快速核准或選擇選項";
+"settings.shortcuts.ref.confirm" = "確認核准 / 送出 / 跳轉";
+"settings.shortcuts.ref.close" = "收起靈動島";
+"settings.shortcuts.ref.hints" = "顯示鍵帽角標提示";
+"shortcuts.hint.navigate" = "切換";
+"shortcuts.hint.choose" = "選擇";
+"shortcuts.hint.confirm" = "確認";
+"shortcuts.hint.close" = "關閉";
+
+/* Settings - Lab */
+"settings.lab.banner" = "實驗性功能仍在持續調校，可隨時依需求開啟或關閉。";
+"settings.lab.subagentSection" = "子代理與計畫模式";
+"settings.lab.notifySubagentCompletion" = "子代理完成時單獨推播通知";
+"settings.lab.notifySubagentCompletionDesc" = "開啟後，子代理回合完成也會觸發完成彈窗提醒；關閉時僅主工作階段提醒。";
+"settings.lab.expandSubagentsDefault" = "預設展開主工作階段下的子代理";
+"settings.lab.expandSubagentsDefaultDesc" = "開啟後，包含子代理的工作階段列將自動展開子代理清單。";
+"settings.lab.preferAutoPlan" = "計畫退出核准預設推薦 Auto Mode";
+"settings.lab.preferAutoPlanDesc" = "在 ExitPlanMode 卡片中優先高亮自動模式，並由 ⏎ 鍵直接確認。";
+"settings.lab.surfaceSection" = "實驗性視覺效果";
+"settings.lab.translucentSurface" = "磨砂半透明背景材質";
+"settings.lab.translucentSurfaceDesc" = "為展開面板與外接螢幕膠囊啟用深色 HUD 毛玻璃背景效果。";
 
 /* Settings - About */
 "settings.about.version" = "版本 %@";

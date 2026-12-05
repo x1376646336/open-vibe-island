@@ -1,5 +1,30 @@
+import AppKit
 import SwiftUI
 import OpenIslandCore
+
+/// Reusable dark HUD translucency layer shared by closed external pill and opened panel
+/// when the Labs frosted glass surface toggle is enabled.
+struct IslandTranslucentBlurView: NSViewRepresentable {
+    var material: NSVisualEffectView.Material = .hudWindow
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .behindWindow
+        view.state = .active
+        view.appearance = NSAppearance(named: .darkAqua)
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != material {
+            nsView.material = material
+        }
+        nsView.blendingMode = .behindWindow
+        nsView.state = .active
+        nsView.appearance = NSAppearance(named: .darkAqua)
+    }
+}
 
 /// Per-cell state for the closed-island agents grid. Drives tile rendering:
 /// running = full color, idle = dim, waiting = opacity pulse.
@@ -260,6 +285,9 @@ struct V6ClosedPill: View {
     /// Island surface fill — see `IslandBackgroundStyle`.
     var background: Color = V6Palette.ink
 
+    /// Experimental frosted translucency tint overlay.
+    var translucent: Bool = false
+
     var body: some View {
         switch layout {
         case .external: externalBody
@@ -314,8 +342,17 @@ struct V6ClosedPill: View {
         let glyphW: CGFloat = 24
 
         return ZStack {
-            V6ClosedPillShape()
-                .fill(background)
+            if translucent {
+                IslandTranslucentBlurView()
+                    .clipShape(V6ClosedPillShape())
+                    .overlay(
+                        V6ClosedPillShape()
+                            .fill(background.opacity(0.66))
+                    )
+            } else {
+                V6ClosedPillShape()
+                    .fill(background)
+            }
 
             HStack(spacing: 0) {
                 ClosedStatusIndicator(

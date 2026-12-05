@@ -15,6 +15,7 @@ enum NotchOpenReason: Equatable {
     case hover
     case notification
     case boot
+    case shortcut
 }
 
 enum TrackedEventIngress: Equatable {

@@ -31,6 +31,14 @@ final class AppModel {
     private static let attentionReminderDelayDefaultsKey = "app.attentionReminder.delay"
     private static let attentionReminderNeedsResponseDefaultsKey = "app.attentionReminder.needsResponse"
     private static let attentionReminderCompletedTasksDefaultsKey = "app.attentionReminder.completedTasks"
+    private static let shortcutsGlobalEnabledDefaultsKey = "shortcuts.global.enabled"
+    private static let shortcutsGlobalBindingDefaultsKey = "shortcuts.global.binding"
+    private static let shortcutsPanelNavEnabledDefaultsKey = "shortcuts.panelNavigation.enabled"
+    private static let shortcutsOptionHintsEnabledDefaultsKey = "shortcuts.optionHints.enabled"
+    private static let labsNotifySubagentCompletionDefaultsKey = "labs.notifyOnSubagentCompletion"
+    private static let labsExpandSubagentsDefaultsKey = "labs.expandSubagentsByDefault"
+    private static let labsPreferAutoPlanDefaultsKey = "labs.preferAutoModeForPlanApproval"
+    private static let labsTranslucentSurfaceDefaultsKey = "labs.translucentIslandSurface"
     private static let legacyIslandSessionStateIndicatorDefaultsKey = "appearance.island.v8.stateIndicator"
     private static let legacyIslandSessionGroupDefaultsKey = "appearance.island.v8.sessionGroup"
     private static let legacyIslandSessionSortDefaultsKey = "appearance.island.v8.sessionSort"
@@ -363,8 +371,73 @@ final class AppModel {
     var attentionReminderIncludesCompletedTasks: Bool = false {
         didSet {
             guard hasFinishedInit, attentionReminderIncludesCompletedTasks != oldValue else { return }
-            UserDefaults.standard.set(attentionReminderCompletedTasks, forKey: Self.attentionReminderCompletedTasksDefaultsKey)
+            UserDefaults.standard.set(attentionReminderIncludesCompletedTasks, forKey: Self.attentionReminderCompletedTasksDefaultsKey)
         }
+    }
+    var globalShortcutEnabled: Bool = true {
+        didSet {
+            guard hasFinishedInit, globalShortcutEnabled != oldValue else { return }
+            UserDefaults.standard.set(globalShortcutEnabled, forKey: Self.shortcutsGlobalEnabledDefaultsKey)
+            if hasStarted || hasCustomGlobalHotKeyRegistrar {
+                syncGlobalShortcutRegistration()
+            }
+        }
+    }
+    var globalShortcutBinding: GlobalShortcutBinding = .defaultToggle {
+        didSet {
+            guard hasFinishedInit, globalShortcutBinding != oldValue else { return }
+            if let data = try? JSONEncoder().encode(globalShortcutBinding) {
+                UserDefaults.standard.set(data, forKey: Self.shortcutsGlobalBindingDefaultsKey)
+            }
+            if hasStarted || hasCustomGlobalHotKeyRegistrar {
+                syncGlobalShortcutRegistration()
+            }
+        }
+    }
+    var keyboardNavigationEnabled: Bool = true {
+        didSet {
+            guard hasFinishedInit, keyboardNavigationEnabled != oldValue else { return }
+            UserDefaults.standard.set(keyboardNavigationEnabled, forKey: Self.shortcutsPanelNavEnabledDefaultsKey)
+        }
+    }
+    var showOptionKeycapHints: Bool = true {
+        didSet {
+            guard hasFinishedInit, showOptionKeycapHints != oldValue else { return }
+            UserDefaults.standard.set(showOptionKeycapHints, forKey: Self.shortcutsOptionHintsEnabledDefaultsKey)
+        }
+    }
+    var notifyOnSubagentCompletion: Bool = false {
+        didSet {
+            guard hasFinishedInit, notifyOnSubagentCompletion != oldValue else { return }
+            UserDefaults.standard.set(notifyOnSubagentCompletion, forKey: Self.labsNotifySubagentCompletionDefaultsKey)
+        }
+    }
+    var expandSubagentsByDefault: Bool = false {
+        didSet {
+            guard hasFinishedInit, expandSubagentsByDefault != oldValue else { return }
+            UserDefaults.standard.set(expandSubagentsByDefault, forKey: Self.labsExpandSubagentsDefaultsKey)
+        }
+    }
+    var preferAutoModeForPlanApproval: Bool = false {
+        didSet {
+            guard hasFinishedInit, preferAutoModeForPlanApproval != oldValue else { return }
+            UserDefaults.standard.set(preferAutoModeForPlanApproval, forKey: Self.labsPreferAutoPlanDefaultsKey)
+        }
+    }
+    var translucentIslandSurface: Bool = false {
+        didSet {
+            guard hasFinishedInit, translucentIslandSurface != oldValue else { return }
+            UserDefaults.standard.set(translucentIslandSurface, forKey: Self.labsTranslucentSurfaceDefaultsKey)
+            overlay.revealClosedIslandModelChange()
+            refreshOverlayPlacementIfVisible()
+        }
+    }
+    var isOptionKeyPressed: Bool = false
+    var hasUsedKeyboardNavigation: Bool = false
+    var latestKeyboardEvent: PanelKeyboardEvent?
+    var isGlobalShortcutRegistered: Bool = false
+    var showsKeycapHintsOverlay: Bool {
+        keyboardNavigationEnabled && showOptionKeycapHints && isOptionKeyPressed && notchStatus == .opened
     }
     let quietScenes: QuietSceneMonitor
 
@@ -651,6 +724,12 @@ final class AppModel {
     @ObservationIgnored
     private let bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)?
 
+    @ObservationIgnored
+    private let globalHotKeyRegistrar: GlobalHotKeyRegistrar
+
+    @ObservationIgnored
+    private let hasCustomGlobalHotKeyRegistrar: Bool
+
 
     @ObservationIgnored
     var harnessRuntimeMonitor: HarnessRuntimeMonitor? {
@@ -744,13 +823,16 @@ final class AppModel {
             NotificationSoundService.playNotification(for: event, isMuted: isMuted)
         },
         quietScenes: QuietSceneMonitor? = nil,
-        bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)? = nil
+        bridgeCommandSender: (@Sendable (BridgeCommand) async throws -> Void)? = nil,
+        globalHotKeyRegistrar: GlobalHotKeyRegistrar? = nil
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
         self.notificationSoundPlayer = notificationSoundPlayer
         self.quietScenes = quietScenes ?? QuietSceneMonitor()
         self.bridgeCommandSender = bridgeCommandSender
+        self.hasCustomGlobalHotKeyRegistrar = (globalHotKeyRegistrar != nil)
+        self.globalHotKeyRegistrar = globalHotKeyRegistrar ?? CarbonGlobalHotKeyManager()
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
@@ -761,6 +843,13 @@ final class AppModel {
             Self.attentionReminderDelayDefaultsKey: AttentionReminderDelay.twoMinutes.rawValue,
             Self.attentionReminderNeedsResponseDefaultsKey: true,
             Self.attentionReminderCompletedTasksDefaultsKey: false,
+            Self.shortcutsGlobalEnabledDefaultsKey: true,
+            Self.shortcutsPanelNavEnabledDefaultsKey: true,
+            Self.shortcutsOptionHintsEnabledDefaultsKey: true,
+            Self.labsNotifySubagentCompletionDefaultsKey: false,
+            Self.labsExpandSubagentsDefaultsKey: false,
+            Self.labsPreferAutoPlanDefaultsKey: false,
+            Self.labsTranslucentSurfaceDefaultsKey: false,
         ])
         isSoundMuted = UserDefaults.standard.bool(forKey: Self.soundMutedDefaultsKey)
         NotificationSoundService.applyDefaultThemeMigrationIfNeeded()
@@ -778,6 +867,22 @@ final class AppModel {
         ) ?? .twoMinutes
         attentionReminderIncludesNeedsResponse = UserDefaults.standard.bool(forKey: Self.attentionReminderNeedsResponseDefaultsKey)
         attentionReminderIncludesCompletedTasks = UserDefaults.standard.bool(forKey: Self.attentionReminderCompletedTasksDefaultsKey)
+        globalShortcutEnabled = UserDefaults.standard.bool(forKey: Self.shortcutsGlobalEnabledDefaultsKey)
+        if let bindingData = UserDefaults.standard.data(forKey: Self.shortcutsGlobalBindingDefaultsKey),
+           let decodedBinding = try? JSONDecoder().decode(GlobalShortcutBinding.self, from: bindingData) {
+            globalShortcutBinding = decodedBinding
+        } else {
+            globalShortcutBinding = .defaultToggle
+        }
+        keyboardNavigationEnabled = UserDefaults.standard.bool(forKey: Self.shortcutsPanelNavEnabledDefaultsKey)
+        showOptionKeycapHints = UserDefaults.standard.bool(forKey: Self.shortcutsOptionHintsEnabledDefaultsKey)
+        notifyOnSubagentCompletion = UserDefaults.standard.bool(forKey: Self.labsNotifySubagentCompletionDefaultsKey)
+        expandSubagentsByDefault = UserDefaults.standard.bool(forKey: Self.labsExpandSubagentsDefaultsKey)
+        preferAutoModeForPlanApproval = UserDefaults.standard.bool(forKey: Self.labsPreferAutoPlanDefaultsKey)
+        translucentIslandSurface = UserDefaults.standard.bool(forKey: Self.labsTranslucentSurfaceDefaultsKey)
+        if hasCustomGlobalHotKeyRegistrar {
+            syncGlobalShortcutRegistration()
+        }
         if UserDefaults.standard.object(forKey: Self.showCodexUsageDefaultsKey) != nil {
             showCodexUsage = UserDefaults.standard.bool(forKey: Self.showCodexUsageDefaultsKey)
         } else {
@@ -1344,6 +1449,9 @@ final class AppModel {
         }
         refreshOverlayDisplayConfiguration()
         ensureOverlayPanel()
+        if loadRuntimeState || hasCustomGlobalHotKeyRegistrar {
+            syncGlobalShortcutRegistration()
+        }
         overlay.revealClosedIslandModelChange()
         if shouldPerformBootAnimation {
             performBootAnimation()
@@ -1463,8 +1571,190 @@ final class AppModel {
     // MARK: - Overlay forwarding
 
     func toggleOverlay() { overlay.toggleOverlay() }
+    func toggleOverlayFromShortcut() { overlay.toggleOverlay(reason: .shortcut) }
     func notchOpen(reason: NotchOpenReason, surface: IslandSurface = .sessionList()) { overlay.notchOpen(reason: reason, surface: surface) }
     func notchClose() { overlay.notchClose() }
+
+    func setOptionKeyPressed(_ isPressed: Bool) {
+        let resolved = isPressed && notchStatus == .opened
+        if isOptionKeyPressed != resolved {
+            isOptionKeyPressed = resolved
+        }
+    }
+
+    func resetGlobalShortcutToDefault() {
+        globalShortcutBinding = .defaultToggle
+    }
+
+    private func syncGlobalShortcutRegistration() {
+        guard globalShortcutEnabled else {
+            globalHotKeyRegistrar.unregister()
+            isGlobalShortcutRegistered = false
+            return
+        }
+
+        isGlobalShortcutRegistered = globalHotKeyRegistrar.register(binding: globalShortcutBinding) { [weak self] in
+            self?.toggleOverlayFromShortcut()
+        }
+    }
+
+    @discardableResult
+    func handlePanelKeyInput(_ input: IslandKeyboardInput) -> Bool {
+        guard keyboardNavigationEnabled, notchStatus == .opened else {
+            return false
+        }
+
+        guard let command = IslandKeyboardInterpreter.interpret(input) else {
+            return false
+        }
+
+        switch command {
+        case .closePanel:
+            notchClose()
+            return true
+        case let .moveSelection(delta):
+            cycleSelectedSession(offset: delta)
+            return true
+        case .confirmPrimaryAction:
+            return confirmFocusedKeyboardAction()
+        case let .selectOptionNumber(number):
+            return triggerQuickOptionNumber(number)
+        }
+    }
+
+    func cycleSelectedSession(offset: Int) {
+        let ordered = islandListSessions
+        guard !ordered.isEmpty else { return }
+
+        hasUsedKeyboardNavigation = true
+        if let selectedSessionID,
+           let currentIndex = ordered.firstIndex(where: { $0.id == selectedSessionID }) {
+            let nextIndex = (currentIndex + offset + ordered.count) % ordered.count
+            let nextID = ordered[nextIndex].id
+            self.selectedSessionID = nextID
+            attentionReminderTracker.markInteracted(sessionID: nextID)
+        } else {
+            let fallbackIndex = offset >= 0 ? 0 : (ordered.count - 1)
+            let nextID = ordered[fallbackIndex].id
+            self.selectedSessionID = nextID
+            attentionReminderTracker.markInteracted(sessionID: nextID)
+        }
+    }
+
+    private var activeKeyboardSession: AgentSession? {
+        if notchOpenReason == .notification, let cardSession = activeIslandCardSession {
+            return cardSession
+        }
+        return focusedSession ?? islandListSessions.first
+    }
+
+    @discardableResult
+    func confirmFocusedKeyboardAction() -> Bool {
+        guard let target = activeKeyboardSession else { return false }
+        hasUsedKeyboardNavigation = true
+
+        switch target.phase {
+        case .waitingForApproval:
+            guard let request = target.permissionRequest else { return false }
+            if request.requiresTerminalApproval {
+                jumpToSession(target)
+                return true
+            }
+            if request.toolName == "ExitPlanMode", preferAutoModeForPlanApproval {
+                approvePermission(
+                    for: target.id,
+                    action: .allowWithUpdates([.setMode(destination: .session, mode: .auto)])
+                )
+            } else {
+                approvePermission(for: target.id, action: .allowOnce)
+            }
+            return true
+
+        case .waitingForAnswer:
+            latestKeyboardEvent = PanelKeyboardEvent(sessionID: target.id, kind: .submitQuestion)
+            return true
+
+        case .running, .completed:
+            jumpToSession(target)
+            return true
+        }
+    }
+
+    @discardableResult
+    func triggerQuickOptionNumber(_ number: Int) -> Bool {
+        guard (1...9).contains(number), let target = activeKeyboardSession else {
+            return false
+        }
+        hasUsedKeyboardNavigation = true
+
+        switch target.phase {
+        case .waitingForApproval:
+            guard let request = target.permissionRequest, !request.requiresTerminalApproval else {
+                return false
+            }
+            if request.toolName == "ExitPlanMode" {
+                switch number {
+                case 1:
+                    approvePermission(for: target.id, action: .allowWithUpdates([.setMode(destination: .session, mode: .default)]))
+                    return true
+                case 2:
+                    approvePermission(for: target.id, action: .allowWithUpdates([.setMode(destination: .session, mode: .auto)]))
+                    return true
+                case 3:
+                    approvePermission(for: target.id, action: .allowWithUpdates([.setMode(destination: .session, mode: .bypassPermissions)]))
+                    return true
+                case 4:
+                    approvePermission(for: target.id, action: .deny)
+                    return true
+                default:
+                    return false
+                }
+            }
+
+            switch number {
+            case 1:
+                approvePermission(for: target.id, action: .deny)
+                return true
+            case 2:
+                approvePermission(for: target.id, action: .allowOnce)
+                return true
+            case 3:
+                guard target.tool.supportsUpdatedPermissions else { return false }
+                if let firstSuggestion = request.suggestedUpdates.first {
+                    approvePermission(for: target.id, action: .allowWithUpdates([firstSuggestion]))
+                    return true
+                } else if let toolName = request.toolName {
+                    let rule = ClaudePermissionRuleValue(toolName: toolName)
+                    let update = ClaudePermissionUpdate.addRules(
+                        destination: .session,
+                        rules: [rule],
+                        behavior: .allow
+                    )
+                    approvePermission(for: target.id, action: .allowWithUpdates([update]))
+                    return true
+                }
+                return false
+            default:
+                return false
+            }
+
+        case .waitingForAnswer:
+            latestKeyboardEvent = PanelKeyboardEvent(
+                sessionID: target.id,
+                kind: .selectQuestionOption(number - 1)
+            )
+            return true
+
+        case .running, .completed:
+            let sessions = islandListSessions
+            let index = number - 1
+            guard index >= 0, index < sessions.count else { return false }
+            let picked = sessions[index]
+            selectedSessionID = picked.id
+            jumpToSession(picked)
+            return true
+        }
+    }
 
     /// Whether click-outside (and similar accidental dismissals) should be
     /// ignored because a session still needs an approve/deny or answer.
@@ -1994,7 +2284,7 @@ final class AppModel {
                 suppressWhenFrontmost: false
             )
         case let .sessionCompleted(payload):
-            if state.session(id: payload.sessionID)?.isSubagentSession == true {
+            if state.session(id: payload.sessionID)?.isSubagentSession == true, !notifyOnSubagentCompletion {
                 return nil
             }
             if state.session(id: payload.sessionID)?.phase.requiresAttention == true {
