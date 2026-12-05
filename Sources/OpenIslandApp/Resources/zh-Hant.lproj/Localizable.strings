@@ -27,6 +27,31 @@
 "settings.general.showDockIcon" = "在 Dock 中顯示圖示";
 "settings.general.hapticFeedback" = "懸停時震動回饋";
 "settings.general.suppressFrontmostNotifications" = "前台工作階段不彈出完成提示";
+"settings.general.idleTimeout" = "閒置工作階段自動清理";
+"settings.idleTimeout.30m" = "30 分鐘後";
+"settings.idleTimeout.1h" = "1 小時後";
+"settings.idleTimeout.2h" = "2 小時後";
+"settings.idleTimeout.4h" = "4 小時後";
+"settings.idleTimeout.8h" = "8 小時後";
+"settings.idleTimeout.24h" = "24 小時後";
+"settings.idleTimeout.never" = "永不清理";
+"settings.quietScenes.section" = "場景自動靜默";
+"settings.quietScenes.screenLock" = "鎖定螢幕或睡眠時保持靜默";
+"settings.quietScenes.screenShare" = "螢幕錄製或分享時保持靜默";
+"settings.quietScenes.footer" = "啟用時不自動展開面板、不播放提示音（狀態圓點保留；恢復後自動顯示待處理核准）。";
+"settings.attentionReminder.section" = "後續二次提醒";
+"settings.attentionReminder.delay" = "再次提醒延遲";
+"settings.attentionReminder.needsResponse" = "待核准與等待回答";
+"settings.attentionReminder.completedTasks" = "未讀的已完成任務";
+"settings.attentionReminder.footer" = "超過所選時長仍未處理時輕聲再次提醒一次；若已切換至該工作階段或狀態變更則自動取消。";
+"settings.attentionReminder.off" = "關閉";
+"settings.attentionReminder.1m" = "1 分鐘後";
+"settings.attentionReminder.2m" = "2 分鐘後";
+"settings.attentionReminder.3m" = "3 分鐘後";
+"settings.attentionReminder.5m" = "5 分鐘後";
+"settings.attentionReminder.10m" = "10 分鐘後";
+"settings.attentionReminder.30m" = "30 分鐘後";
+"settings.attentionReminder.1h" = "1 小時後";
 "settings.general.showCodexUsage" = "顯示 Codex 用量";
 "settings.general.completionReply" = "在完成卡片中回覆";
 "settings.general.cliHooks" = "CLI Hooks";
@@ -143,6 +168,12 @@
 "settings.sound.preview.waiting" = "等待";
 "settings.sound.preview.completed" = "完成";
 "settings.sound.selectSound" = "macOS 系統音效";
+"settings.sound.quietHours.section" = "靜音時段";
+"settings.sound.quietHours.enable" = "在指定時段內靜音";
+"settings.sound.quietHours.start" = "開始";
+"settings.sound.quietHours.end" = "結束";
+"settings.sound.quietHours.activeNow" = "目前處於靜音時段 — 所有音效已靜音";
+"settings.sound.quietHours.footer" = "於選定時間範圍內靜音提示音（結束早於開始將跨午夜生效），適合夜間自動執行時避免打擾。";
 
 /* Settings - Setup */
 "settings.tab.setup" = "安裝引導";
@@ -230,6 +261,7 @@
 "approval.deny" = "拒絕";
 "approval.allowOnce" = "允許一次";
 "approval.alwaysAllow" = "始終允許（%@）";
+"approval.interruptedNotice" = "等待確認時連線中斷，請回到終端機或 IDE 確認進度。";
 
 /* Island Panel - Subagents & Tasks */
 "subagents.title" = "子代理 (%lld)";

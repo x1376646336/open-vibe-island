@@ -109,6 +109,9 @@ public struct SessionState: Equatable, Sendable {
             if !preservesActionableState {
                 session.phase = payload.phase
                 session.summary = payload.summary
+                if payload.phase == .running {
+                    session.interruptedActionNotice = nil
+                }
                 if payload.phase != .waitingForApproval {
                     session.permissionRequest = nil
                 }
@@ -129,6 +132,7 @@ public struct SessionState: Equatable, Sendable {
             session.summary = payload.request.summary
             session.permissionRequest = payload.request
             session.questionPrompt = nil
+            session.interruptedActionNotice = nil
             session.updatedAt = payload.timestamp
             upsert(session)
 
@@ -141,6 +145,7 @@ public struct SessionState: Equatable, Sendable {
             session.summary = payload.prompt.title
             session.questionPrompt = payload.prompt
             session.permissionRequest = nil
+            session.interruptedActionNotice = nil
             session.updatedAt = payload.timestamp
             upsert(session)
 
@@ -294,10 +299,11 @@ public struct SessionState: Equatable, Sendable {
                 return
             }
 
-            session.phase = .running
+            session.phase = payload.wasInterrupted ? .completed : .running
             session.summary = payload.summary
             session.permissionRequest = nil
             session.questionPrompt = nil
+            session.interruptedActionNotice = payload.wasInterrupted ? payload.summary : nil
             session.updatedAt = payload.timestamp
             upsert(session)
         }
@@ -313,6 +319,7 @@ public struct SessionState: Equatable, Sendable {
         }
 
         session.permissionRequest = nil
+        session.interruptedActionNotice = nil
         session.updatedAt = timestamp
 
         if resolution.isApproved {
@@ -350,6 +357,7 @@ public struct SessionState: Equatable, Sendable {
         }
 
         session.questionPrompt = nil
+        session.interruptedActionNotice = nil
         session.phase = .running
         let summary = response.displaySummary
         session.summary = summary.isEmpty ? "Answered the question." : "Answered: \(summary)"
@@ -555,6 +563,51 @@ public struct SessionState: Equatable, Sendable {
             session.isProcessAlive = false
             session.phase = .completed
             session.heartbeatReconnectStartedAt = nil
+            upsert(session)
+            expired.insert(id)
+        }
+
+        return expired
+    }
+
+    /// Clears an interrupted approval/question banner from a session row.
+    public mutating func dismissInterruptedActionNotice(sessionID: String) {
+        guard var session = sessionsByID[sessionID],
+              session.interruptedActionNotice != nil else {
+            return
+        }
+        session.interruptedActionNotice = nil
+        upsert(session)
+    }
+
+    /// Expires completed idle desktop/IDE/remote/detached sessions older than `cutoffDate`
+    /// while leaving waiting approvals/questions and active CLI processes untouched.
+    @discardableResult
+    public mutating func expireIdleSessions(olderThan cutoffDate: Date) -> Set<String> {
+        var expired: Set<String> = []
+
+        for (id, var session) in sessionsByID {
+            guard !session.isDemoSession,
+                  !session.isSessionEnded,
+                  !session.phase.requiresAttention,
+                  session.phase == .completed,
+                  session.updatedAt < cutoffDate else {
+                continue
+            }
+
+            let isDesktopOrDetachedSession = session.isCodexAppSession
+                || session.isGrokAppSession
+                || session.tool == .antigravity
+                || session.tool == .cursor
+                || session.isRemote
+                || !session.isProcessAlive
+            guard isDesktopOrDetachedSession else {
+                continue
+            }
+
+            session.isSessionEnded = true
+            session.isProcessAlive = false
+            session.interruptedActionNotice = nil
             upsert(session)
             expired.insert(id)
         }

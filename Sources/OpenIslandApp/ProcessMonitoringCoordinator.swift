@@ -65,6 +65,14 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     var onAntigravityAppMaintenanceTick: ((Bool) -> Void)?
 
+    /// Fires on every monitoring wakeup cycle for lightweight periodic tasks.
+    @ObservationIgnored
+    var onPeriodicMaintenanceTick: (() -> Void)?
+
+    /// Returns the user-configured idle cleanup window (in seconds), or nil when disabled.
+    @ObservationIgnored
+    var idleSessionCleanupIntervalProvider: (() -> TimeInterval?)?
+
     @ObservationIgnored
     let activeAgentProcessDiscovery = ActiveAgentProcessDiscovery()
 
@@ -244,6 +252,8 @@ final class ProcessMonitoringCoordinator {
                 }
 
                 self.expireStalePiHeartbeatSessions()
+                self.expireConfiguredIdleSessions()
+                self.onPeriodicMaintenanceTick?()
                 let hasActiveAttentionOrRunning = self.state.sessions.contains { session in
                     session.isVisibleInIsland && (session.phase == .running || session.phase.requiresAttention)
                 }
@@ -459,6 +469,22 @@ final class ProcessMonitoringCoordinator {
         var local = state
         let expired = local.expireStalePiHeartbeats(
             before: now.addingTimeInterval(-Self.piHeartbeatTimeout)
+        )
+        guard !expired.isEmpty else { return }
+
+        _ = local.removeInvisibleSessions()
+        state = local
+        onSessionsReconciled?()
+        onPersistenceNeeded?()
+    }
+
+    func expireConfiguredIdleSessions(now: Date = .now) {
+        guard let timeoutSeconds = idleSessionCleanupIntervalProvider?() else {
+            return
+        }
+        var local = state
+        let expired = local.expireIdleSessions(
+            olderThan: now.addingTimeInterval(-timeoutSeconds)
         )
         guard !expired.isEmpty else { return }
 

@@ -228,6 +228,59 @@ struct GeneralSettingsPane: View {
                     get: { model.suppressFrontmostNotifications },
                     set: { model.suppressFrontmostNotifications = $0 }
                 ))
+                Picker(lang.t("settings.general.idleTimeout"), selection: Binding(
+                    get: { model.idleSessionCleanupInterval },
+                    set: { model.idleSessionCleanupInterval = $0 }
+                )) {
+                    ForEach(IdleSessionCleanupInterval.allCases) { option in
+                        Text(lang.t(option.localizationKey)).tag(option)
+                    }
+                }
+            }
+
+            Section {
+                Toggle(lang.t("settings.quietScenes.screenLock"), isOn: Binding(
+                    get: { model.quietScenes.quietWhenScreenLockedOrAsleep },
+                    set: { model.quietScenes.quietWhenScreenLockedOrAsleep = $0 }
+                ))
+                Toggle(lang.t("settings.quietScenes.screenShare"), isOn: Binding(
+                    get: { model.quietScenes.quietWhenScreenSharing },
+                    set: { model.quietScenes.quietWhenScreenSharing = $0 }
+                ))
+            } header: {
+                Text(lang.t("settings.quietScenes.section"))
+            } footer: {
+                Text(lang.t("settings.quietScenes.footer"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker(lang.t("settings.attentionReminder.delay"), selection: Binding(
+                    get: { model.attentionReminderDelay },
+                    set: { model.attentionReminderDelay = $0 }
+                )) {
+                    ForEach(AttentionReminderDelay.allCases) { option in
+                        Text(lang.t(option.localizationKey)).tag(option)
+                    }
+                }
+
+                if model.attentionReminderDelay != .off {
+                    Toggle(lang.t("settings.attentionReminder.needsResponse"), isOn: Binding(
+                        get: { model.attentionReminderIncludesNeedsResponse },
+                        set: { model.attentionReminderIncludesNeedsResponse = $0 }
+                    ))
+                    Toggle(lang.t("settings.attentionReminder.completedTasks"), isOn: Binding(
+                        get: { model.attentionReminderIncludesCompletedTasks },
+                        set: { model.attentionReminderIncludesCompletedTasks = $0 }
+                    ))
+                }
+            } header: {
+                Text(lang.t("settings.attentionReminder.section"))
+            } footer: {
+                Text(lang.t("settings.attentionReminder.footer"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
         }
@@ -298,7 +351,7 @@ struct SoundSettingsPane: View {
                     get: { model.isStartSoundEnabled },
                     set: { next in
                         model.isStartSoundEnabled = next
-                        if next && !model.isSoundMuted {
+                        if next && !model.effectiveSoundMuted {
                             NotificationSoundService.play(
                                 event: .start,
                                 soundName: NotificationSoundService.pixelOxSoundName
@@ -307,6 +360,45 @@ struct SoundSettingsPane: View {
                     }
                 ))
                 .disabled(!isPixelOxSelected)
+            }
+
+            Section {
+                Toggle(lang.t("settings.sound.quietHours.enable"), isOn: Binding(
+                    get: { model.quietScenes.quietHoursSchedule.isEnabled },
+                    set: { model.quietScenes.quietHoursSchedule.isEnabled = $0 }
+                ))
+
+                if model.quietScenes.quietHoursSchedule.isEnabled {
+                    DatePicker(
+                        lang.t("settings.sound.quietHours.start"),
+                        selection: quietHourBinding(
+                            minutes: { model.quietScenes.quietHoursSchedule.startMinutes },
+                            setMinutes: { model.quietScenes.quietHoursSchedule.startMinutes = $0 }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    DatePicker(
+                        lang.t("settings.sound.quietHours.end"),
+                        selection: quietHourBinding(
+                            minutes: { model.quietScenes.quietHoursSchedule.endMinutes },
+                            setMinutes: { model.quietScenes.quietHoursSchedule.endMinutes = $0 }
+                        ),
+                        displayedComponents: .hourAndMinute
+                    )
+
+                    if model.quietScenes.quietHoursSchedule.contains(date: .now) {
+                        Label(lang.t("settings.sound.quietHours.activeNow"), systemImage: "moon.fill")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text(lang.t("settings.sound.quietHours.section"))
+            } footer: {
+                Text(lang.t("settings.sound.quietHours.footer"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             Section(lang.t("settings.sound.theme")) {
@@ -392,6 +484,28 @@ struct SoundSettingsPane: View {
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
+    }
+
+    private func quietHourBinding(
+        minutes: @escaping () -> Int,
+        setMinutes: @escaping (Int) -> Void
+    ) -> Binding<Date> {
+        Binding(
+            get: {
+                let value = minutes()
+                return Calendar.current.date(
+                    bySettingHour: value / 60,
+                    minute: value % 60,
+                    second: 0,
+                    of: .now
+                ) ?? .now
+            },
+            set: { newDate in
+                let components = Calendar.current.dateComponents([.hour, .minute], from: newDate)
+                let total = (components.hour ?? 0) * 60 + (components.minute ?? 0)
+                setMinutes(SoundQuietHoursSchedule.normalizedMinutes(total))
+            }
+        )
     }
 }
 

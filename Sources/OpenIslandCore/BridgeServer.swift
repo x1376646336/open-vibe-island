@@ -3628,8 +3628,9 @@ public final class BridgeServer: @unchecked Sendable {
                 .actionableStateResolved(
                     ActionableStateResolved(
                         sessionID: sessionID,
-                        summary: "Hook process disconnected.",
-                        timestamp: .now
+                        summary: "Hook process disconnected while waiting for approval.",
+                        timestamp: .now,
+                        wasInterrupted: true
                     )
                 )
             )
@@ -3646,8 +3647,9 @@ public final class BridgeServer: @unchecked Sendable {
                 .actionableStateResolved(
                     ActionableStateResolved(
                         sessionID: sessionID,
-                        summary: "Hook process disconnected.",
-                        timestamp: .now
+                        summary: "Hook process disconnected while waiting for approval.",
+                        timestamp: .now,
+                        wasInterrupted: true
                     )
                 )
             )
@@ -3664,8 +3666,9 @@ public final class BridgeServer: @unchecked Sendable {
                 .actionableStateResolved(
                     ActionableStateResolved(
                         sessionID: sessionID,
-                        summary: "Plugin process disconnected.",
-                        timestamp: .now
+                        summary: "Plugin process disconnected while waiting for approval.",
+                        timestamp: .now,
+                        wasInterrupted: true
                     )
                 )
             )
@@ -3682,8 +3685,9 @@ public final class BridgeServer: @unchecked Sendable {
                 .actionableStateResolved(
                     ActionableStateResolved(
                         sessionID: sessionID,
-                        summary: "Hook process disconnected.",
-                        timestamp: .now
+                        summary: "Hook process disconnected while waiting for approval.",
+                        timestamp: .now,
+                        wasInterrupted: true
                     )
                 )
             )

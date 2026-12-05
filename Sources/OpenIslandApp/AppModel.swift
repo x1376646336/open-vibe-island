@@ -27,6 +27,10 @@ final class AppModel {
     private static let showCodexUsageDefaultsKey = "app.showCodexUsage"
     private static let completionReplyEnabledDefaultsKey = "feature.completionReply.enabled"
     private static let suppressFrontmostNotificationsDefaultsKey = "app.suppressFrontmostNotifications"
+    private static let idleSessionCleanupIntervalDefaultsKey = "app.idleSessionCleanupInterval"
+    private static let attentionReminderDelayDefaultsKey = "app.attentionReminder.delay"
+    private static let attentionReminderNeedsResponseDefaultsKey = "app.attentionReminder.needsResponse"
+    private static let attentionReminderCompletedTasksDefaultsKey = "app.attentionReminder.completedTasks"
     private static let legacyIslandSessionStateIndicatorDefaultsKey = "appearance.island.v8.stateIndicator"
     private static let legacyIslandSessionGroupDefaultsKey = "appearance.island.v8.sessionGroup"
     private static let legacyIslandSessionSortDefaultsKey = "appearance.island.v8.sessionSort"
@@ -337,6 +341,36 @@ final class AppModel {
             UserDefaults.standard.set(suppressFrontmostNotifications, forKey: Self.suppressFrontmostNotificationsDefaultsKey)
         }
     }
+    var idleSessionCleanupInterval: IdleSessionCleanupInterval = .twoHours {
+        didSet {
+            guard hasFinishedInit, idleSessionCleanupInterval != oldValue else { return }
+            UserDefaults.standard.set(idleSessionCleanupInterval.rawValue, forKey: Self.idleSessionCleanupIntervalDefaultsKey)
+            monitoring.expireConfiguredIdleSessions()
+        }
+    }
+    var attentionReminderDelay: AttentionReminderDelay = .twoMinutes {
+        didSet {
+            guard hasFinishedInit, attentionReminderDelay != oldValue else { return }
+            UserDefaults.standard.set(attentionReminderDelay.rawValue, forKey: Self.attentionReminderDelayDefaultsKey)
+        }
+    }
+    var attentionReminderIncludesNeedsResponse: Bool = true {
+        didSet {
+            guard hasFinishedInit, attentionReminderIncludesNeedsResponse != oldValue else { return }
+            UserDefaults.standard.set(attentionReminderIncludesNeedsResponse, forKey: Self.attentionReminderNeedsResponseDefaultsKey)
+        }
+    }
+    var attentionReminderIncludesCompletedTasks: Bool = false {
+        didSet {
+            guard hasFinishedInit, attentionReminderIncludesCompletedTasks != oldValue else { return }
+            UserDefaults.standard.set(attentionReminderCompletedTasks, forKey: Self.attentionReminderCompletedTasksDefaultsKey)
+        }
+    }
+    let quietScenes: QuietSceneMonitor
+
+    var effectiveSoundMuted: Bool {
+        isSoundMuted || quietScenes.isAudioSilenced()
+    }
     var launchAtLoginEnabled: Bool = false {
         didSet {
             guard !isApplyingLaunchAtLogin, hasFinishedInit, launchAtLoginEnabled != oldValue else { return }
@@ -638,6 +672,12 @@ final class AppModel {
     @ObservationIgnored
     private var lastStartSoundPlayedAt: Date?
 
+    @ObservationIgnored
+    private var attentionReminderTracker = AttentionReminderTracker()
+
+    @ObservationIgnored
+    private var reminderEvaluationTask: Task<Void, Never>?
+
     private static func appearanceDefaultsKey(_ profile: IslandAppearanceDisplayProfile, _ name: String) -> String {
         "appearance.island.v8.\(profile.rawValue).\(name)"
     }
@@ -699,17 +739,23 @@ final class AppModel {
         },
         notificationSoundPlayer: @escaping @MainActor @Sendable (NotificationSoundEvent, Bool) -> Void = { event, isMuted in
             NotificationSoundService.playNotification(for: event, isMuted: isMuted)
-        }
+        },
+        quietScenes: QuietSceneMonitor? = nil
     ) {
         self.terminalJumpAction = terminalJumpAction
         self.isNotificationSessionAlreadyFrontmost = isNotificationSessionAlreadyFrontmost
         self.notificationSoundPlayer = notificationSoundPlayer
+        self.quietScenes = quietScenes ?? QuietSceneMonitor()
         UserDefaults.standard.register(defaults: [
             Self.showDockIconDefaultsKey: true,
             Self.hapticFeedbackEnabledDefaultsKey: false,
             Self.keepNotchOpenUntilDecisionDefaultsKey: true,
             Self.completionReplyEnabledDefaultsKey: false,
             Self.suppressFrontmostNotificationsDefaultsKey: true,
+            Self.idleSessionCleanupIntervalDefaultsKey: IdleSessionCleanupInterval.twoHours.rawValue,
+            Self.attentionReminderDelayDefaultsKey: AttentionReminderDelay.twoMinutes.rawValue,
+            Self.attentionReminderNeedsResponseDefaultsKey: true,
+            Self.attentionReminderCompletedTasksDefaultsKey: false,
         ])
         isSoundMuted = UserDefaults.standard.bool(forKey: Self.soundMutedDefaultsKey)
         NotificationSoundService.applyDefaultThemeMigrationIfNeeded()
@@ -719,6 +765,14 @@ final class AppModel {
         hapticFeedbackEnabled = UserDefaults.standard.bool(forKey: Self.hapticFeedbackEnabledDefaultsKey)
         keepNotchOpenUntilDecision = UserDefaults.standard.bool(forKey: Self.keepNotchOpenUntilDecisionDefaultsKey)
         suppressFrontmostNotifications = UserDefaults.standard.bool(forKey: Self.suppressFrontmostNotificationsDefaultsKey)
+        idleSessionCleanupInterval = IdleSessionCleanupInterval(
+            rawValue: UserDefaults.standard.string(forKey: Self.idleSessionCleanupIntervalDefaultsKey) ?? ""
+        ) ?? .twoHours
+        attentionReminderDelay = AttentionReminderDelay(
+            rawValue: UserDefaults.standard.string(forKey: Self.attentionReminderDelayDefaultsKey) ?? ""
+        ) ?? .twoMinutes
+        attentionReminderIncludesNeedsResponse = UserDefaults.standard.bool(forKey: Self.attentionReminderNeedsResponseDefaultsKey)
+        attentionReminderIncludesCompletedTasks = UserDefaults.standard.bool(forKey: Self.attentionReminderCompletedTasksDefaultsKey)
         if UserDefaults.standard.object(forKey: Self.showCodexUsageDefaultsKey) != nil {
             showCodexUsage = UserDefaults.standard.bool(forKey: Self.showCodexUsageDefaultsKey)
         } else {
@@ -748,7 +802,10 @@ final class AppModel {
             self?.activeIslandCardSession
         }
         overlay.isSoundMutedAccessor = { [weak self] in
-            self?.isSoundMuted ?? false
+            self?.effectiveSoundMuted ?? false
+        }
+        self.quietScenes.onQuietStateChanged = { [weak self] in
+            self?.replayQueuedNotifications()
         }
         overlay.ignoresPointerExitAccessor = { [weak self] in
             self?.ignoresPointerExitDuringHarness ?? false
@@ -855,6 +912,12 @@ final class AppModel {
             if isRunning {
                 self?.discovery.maintainAntigravitySessionsIfNeeded()
             }
+        }
+        monitoring.idleSessionCleanupIntervalProvider = { [weak self] in
+            self?.idleSessionCleanupInterval.seconds
+        }
+        monitoring.onPeriodicMaintenanceTick = { [weak self] in
+            self?.evaluateAttentionReminders()
         }
         refreshOverlayDisplayConfiguration()
         hasFinishedInit = true
@@ -1383,6 +1446,13 @@ final class AppModel {
 
     func select(sessionID: String) {
         selectedSessionID = sessionID
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
+    }
+
+    func dismissInterruptedActionNotice(for sessionID: String) {
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
+        state.dismissInterruptedActionNotice(sessionID: sessionID)
+        refreshOverlayPlacementIfVisible()
     }
 
     // MARK: - Overlay forwarding
@@ -1424,7 +1494,7 @@ final class AppModel {
     }
 
     func playNotificationSound(_ event: NotificationSoundEvent) {
-        notificationSoundPlayer(event, isSoundMuted)
+        notificationSoundPlayer(event, effectiveSoundMuted)
     }
     private func reconcileIslandSurfaceAfterStateChange() { overlay.reconcileIslandSurfaceAfterStateChange() }
     private func dismissNotificationSurfaceIfPresent(for sessionID: String) { overlay.dismissNotificationSurfaceIfPresent(for: sessionID) }
@@ -1509,6 +1579,7 @@ final class AppModel {
     }
 
     func jumpToSession(_ session: AgentSession) {
+        attentionReminderTracker.markInteracted(sessionID: session.id)
         guard let jumpTarget = session.jumpTarget,
               jumpTarget.terminalApp.lowercased() != "unknown" else {
             lastActionMessage = "Cannot jump: terminal app is unknown."
@@ -1561,6 +1632,7 @@ final class AppModel {
         }
 
         let resolution = permissionResolution(for: approved)
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
         dismissNotificationSurfaceIfPresent(for: sessionID)
         state.resolvePermission(sessionID: session.id, resolution: resolution)
         synchronizeSelection()
@@ -1594,6 +1666,7 @@ final class AppModel {
             message = "Always allowing for \(session.title)."
         }
 
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
         dismissNotificationSurfaceIfPresent(for: sessionID)
         state.resolvePermission(sessionID: session.id, resolution: resolution)
         synchronizeSelection()
@@ -1606,6 +1679,7 @@ final class AppModel {
     }
 
     func dismissSession(_ sessionID: String) {
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
         state.dismissSession(id: sessionID)
         dismissNotificationSurfaceIfPresent(for: sessionID)
         synchronizeSelection()
@@ -1616,18 +1690,20 @@ final class AppModel {
             return
         }
 
+        attentionReminderTracker.markInteracted(sessionID: sessionID)
         dismissNotificationSurfaceIfPresent(for: sessionID)
         state.answerQuestion(sessionID: session.id, response: answer)
         synchronizeSelection()
         refreshOverlayPlacementIfVisible()
 
         send(
-            .answerQuestion(sessionID: session.id, response: answer),
+            .answerQuestion(sessionID: sessionID, response: answer),
             userMessage: "Sending answer for \(session.title)."
         )
     }
 
     func replyToSession(_ session: AgentSession, text: String) {
+        attentionReminderTracker.markInteracted(sessionID: session.id)
         dismissNotificationSurfaceIfPresent(for: session.id)
         synchronizeSelection()
         refreshOverlayPlacementIfVisible()
@@ -1772,6 +1848,52 @@ final class AppModel {
     func finishPendingNotificationWork() async {
         await notificationPresentationTask?.value
         await queuedSoundProbeTask?.value
+        await reminderEvaluationTask?.value
+    }
+
+    /// Evaluates unresolved waiting prompts and unread completions for a one-shot
+    /// follow-up reminder once `attentionReminderDelay` has elapsed.
+    func evaluateAttentionReminders(now: Date = .now) {
+        guard !quietScenes.isPopupSilenced else { return }
+
+        let currentlyOpenedSessionID: String? = notchStatus == .opened
+            ? (islandSurface.sessionID ?? selectedSessionID)
+            : nil
+
+        let due = attentionReminderTracker.evaluate(
+            sessions: surfacedSessions,
+            delay: attentionReminderDelay,
+            includeNeedsResponse: attentionReminderIncludesNeedsResponse,
+            includeCompletedTasks: attentionReminderIncludesCompletedTasks,
+            currentlyOpenedSessionID: currentlyOpenedSessionID,
+            now: now
+        )
+        guard !due.isEmpty else { return }
+
+        reminderEvaluationTask?.cancel()
+        reminderEvaluationTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for reminder in due {
+                guard !Task.isCancelled,
+                      !self.quietScenes.isPopupSilenced,
+                      let session = self.state.session(id: reminder.sessionID) else { continue }
+                if self.suppressFrontmostNotifications,
+                   await self.isNotificationSessionAlreadyFrontmost(session) {
+                    continue
+                }
+                guard !Task.isCancelled,
+                      let currentSession = self.state.session(id: reminder.sessionID) else { continue }
+                let event: NotificationSoundEvent = reminder.isDecision ? .waiting : .completed
+                self.playNotificationSound(event)
+                if self.notchStatus == .closed {
+                    let surface = IslandSurface.sessionList(actionableSessionID: currentSession.id)
+                    if surface.matchesCurrentState(of: currentSession) {
+                        self.presentNotificationSurface(surface, soundEvent: event, playSound: false)
+                    }
+                    break
+                }
+            }
+        }
     }
 
     private func enqueueNotificationIfNeeded(
@@ -1889,6 +2011,13 @@ final class AppModel {
             return item.surface.matchesCurrentState(of: session)
         }
 
+        if quietScenes.isPopupSilenced {
+            for item in notificationQueue.items where item.kind == .completion {
+                notificationQueue.suppress(item)
+            }
+            return
+        }
+
         // Play audio right away for items whose visual card must wait behind
         // an open decision or manual list, so concurrent turns are never silent.
         triggerAudioForBlockedQueuedItems()
@@ -1954,7 +2083,7 @@ final class AppModel {
         guard hasFinishedInit,
               !isResolvingInitialLiveSessions,
               isStartSoundEnabled,
-              !isSoundMuted,
+              !effectiveSoundMuted,
               previousClosedMode == .idle,
               currentClosedMode == .running else {
             return
@@ -1973,6 +2102,9 @@ final class AppModel {
     }
 
     private func canPresentNotification(_ item: IslandNotificationQueue.Item) -> Bool {
+        guard !quietScenes.isPopupSilenced else {
+            return false
+        }
         guard let session = state.session(id: item.sessionID),
               item.surface.matchesCurrentState(of: session) else {
             return false

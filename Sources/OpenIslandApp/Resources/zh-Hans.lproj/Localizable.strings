@@ -27,6 +27,31 @@
 "settings.general.showDockIcon" = "在 Dock 中显示图标";
 "settings.general.hapticFeedback" = "悬停时震动反馈";
 "settings.general.suppressFrontmostNotifications" = "前台会话不弹出完成提示";
+"settings.general.idleTimeout" = "空闲会话自动清理";
+"settings.idleTimeout.30m" = "30 分钟后";
+"settings.idleTimeout.1h" = "1 小时后";
+"settings.idleTimeout.2h" = "2 小时后";
+"settings.idleTimeout.4h" = "4 小时后";
+"settings.idleTimeout.8h" = "8 小时后";
+"settings.idleTimeout.24h" = "24 小时后";
+"settings.idleTimeout.never" = "永不清理";
+"settings.quietScenes.section" = "场景自动静默";
+"settings.quietScenes.screenLock" = "锁屏或屏幕睡眠时保持静默";
+"settings.quietScenes.screenShare" = "屏幕录制或共享时保持静默";
+"settings.quietScenes.footer" = "激活时不自动展开面板、不播放提示音（状态小圆点保留；恢复后自动弹出未处理审批）。";
+"settings.attentionReminder.section" = "后续二次提醒";
+"settings.attentionReminder.delay" = "再次提醒延迟";
+"settings.attentionReminder.needsResponse" = "待审批和等待回答";
+"settings.attentionReminder.completedTasks" = "未读的已完成任务";
+"settings.attentionReminder.footer" = "超过所选时长仍未处理时轻声再次提醒一次；若已切到该会话或状态变化则自动取消。";
+"settings.attentionReminder.off" = "关闭";
+"settings.attentionReminder.1m" = "1 分钟后";
+"settings.attentionReminder.2m" = "2 分钟后";
+"settings.attentionReminder.3m" = "3 分钟后";
+"settings.attentionReminder.5m" = "5 分钟后";
+"settings.attentionReminder.10m" = "10 分钟后";
+"settings.attentionReminder.30m" = "30 分钟后";
+"settings.attentionReminder.1h" = "1 小时后";
 "settings.general.showCodexUsage" = "显示 Codex 用量";
 "settings.general.completionReply" = "在完成卡片中回复";
 "settings.general.cliHooks" = "CLI Hooks";
@@ -143,6 +168,12 @@
 "settings.sound.preview.waiting" = "等待";
 "settings.sound.preview.completed" = "完成";
 "settings.sound.selectSound" = "macOS 系统音效";
+"settings.sound.quietHours.section" = "静音时段";
+"settings.sound.quietHours.enable" = "在指定时段内静音";
+"settings.sound.quietHours.start" = "开始";
+"settings.sound.quietHours.end" = "结束";
+"settings.sound.quietHours.activeNow" = "当前处于静音时段 — 所有声音已静音";
+"settings.sound.quietHours.footer" = "在选定时间范围内静音提示音（结束时间早于开始则跨午夜生效），适合夜间自动跑任务防打扰。";
 
 /* Settings - Setup */
 "settings.tab.setup" = "安装引导";
@@ -230,6 +261,7 @@
 "approval.deny" = "拒绝";
 "approval.allowOnce" = "允许一次";
 "approval.alwaysAllow" = "始终允许（%@）";
+"approval.interruptedNotice" = "等待确认时连接被中断，请回到终端或 IDE 确认进度。";
 
 
 /* Island Panel - Subagents & Tasks */

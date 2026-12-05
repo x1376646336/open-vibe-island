@@ -321,15 +321,33 @@ public struct ActionableStateResolved: Equatable, Codable, Sendable {
     public var sessionID: String
     public var summary: String
     public var timestamp: Date
+    public var wasInterrupted: Bool
+
+    private enum CodingKeys: String, CodingKey {
+        case sessionID
+        case summary
+        case timestamp
+        case wasInterrupted
+    }
 
     public init(
         sessionID: String,
         summary: String,
-        timestamp: Date
+        timestamp: Date,
+        wasInterrupted: Bool = false
     ) {
         self.sessionID = sessionID
         self.summary = summary
         self.timestamp = timestamp
+        self.wasInterrupted = wasInterrupted
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        sessionID = try container.decode(String.self, forKey: .sessionID)
+        summary = try container.decode(String.self, forKey: .summary)
+        timestamp = try container.decode(Date.self, forKey: .timestamp)
+        wasInterrupted = try container.decodeIfPresent(Bool.self, forKey: .wasInterrupted) ?? false
     }
 }
 

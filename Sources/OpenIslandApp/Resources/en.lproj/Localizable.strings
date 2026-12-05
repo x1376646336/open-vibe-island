@@ -27,6 +27,31 @@
 "settings.general.showDockIcon" = "Show icon in Dock";
 "settings.general.hapticFeedback" = "Haptic feedback on hover";
 "settings.general.suppressFrontmostNotifications" = "Suppress completion reminders for the focused session";
+"settings.general.idleTimeout" = "Auto-cleanup idle sessions";
+"settings.idleTimeout.30m" = "After 30 minutes";
+"settings.idleTimeout.1h" = "After 1 hour";
+"settings.idleTimeout.2h" = "After 2 hours";
+"settings.idleTimeout.4h" = "After 4 hours";
+"settings.idleTimeout.8h" = "After 8 hours";
+"settings.idleTimeout.24h" = "After 24 hours";
+"settings.idleTimeout.never" = "Never";
+"settings.quietScenes.section" = "Scene Auto-Silence";
+"settings.quietScenes.screenLock" = "Silence when screen is locked or asleep";
+"settings.quietScenes.screenShare" = "Silence during screen recording or sharing";
+"settings.quietScenes.footer" = "While active, notifications won't auto-expand or play sound. Waiting dots stay visible on the pill and pending approvals appear once resumed.";
+"settings.attentionReminder.section" = "Follow-up Reminders";
+"settings.attentionReminder.delay" = "Remind again";
+"settings.attentionReminder.needsResponse" = "Pending approvals & questions";
+"settings.attentionReminder.completedTasks" = "Unread completed turns";
+"settings.attentionReminder.footer" = "Nudges once after the selected delay while unresolved or unread. Automatically cancelled when focused or answered.";
+"settings.attentionReminder.off" = "Off";
+"settings.attentionReminder.1m" = "After 1 minute";
+"settings.attentionReminder.2m" = "After 2 minutes";
+"settings.attentionReminder.3m" = "After 3 minutes";
+"settings.attentionReminder.5m" = "After 5 minutes";
+"settings.attentionReminder.10m" = "After 10 minutes";
+"settings.attentionReminder.30m" = "After 30 minutes";
+"settings.attentionReminder.1h" = "After 1 hour";
 "settings.general.showCodexUsage" = "Show Codex usage";
 "settings.general.completionReply" = "Reply from completion card";
 "settings.general.cliHooks" = "CLI Hooks";
@@ -143,6 +168,12 @@
 "settings.sound.preview.waiting" = "Waiting";
 "settings.sound.preview.completed" = "Completed";
 "settings.sound.selectSound" = "macOS System Sounds";
+"settings.sound.quietHours.section" = "Quiet Hours";
+"settings.sound.quietHours.enable" = "Mute sounds during scheduled hours";
+"settings.sound.quietHours.start" = "Start";
+"settings.sound.quietHours.end" = "End";
+"settings.sound.quietHours.activeNow" = "Quiet hours active now — all sounds muted";
+"settings.sound.quietHours.footer" = "Silences chimes during the chosen window (spans midnight when end is earlier than start).";
 
 /* Settings - Setup */
 "settings.tab.setup" = "Setup";
@@ -230,6 +261,7 @@
 "approval.deny" = "No";
 "approval.allowOnce" = "Yes";
 "approval.alwaysAllow" = "Always Allow (%@)";
+"approval.interruptedNotice" = "Interrupted while waiting for approval — check the terminal or IDE session.";
 
 
 /* Island Panel - Subagents & Tasks */

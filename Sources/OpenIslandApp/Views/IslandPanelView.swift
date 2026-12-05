@@ -632,7 +632,8 @@ struct IslandPanelView: View {
                     onAnswer: { model.answerQuestion(for: session.id, answer: $0) },
                     onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
                         ? { model.replyToSession(session, text: $0) } : nil,
-                    onJump: { model.jumpToSession(session) }
+                    onJump: { model.jumpToSession(session) },
+                    onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
                 )
                 .id(notificationCardIdentity(for: session))
 
@@ -675,7 +676,8 @@ struct IslandPanelView: View {
                                 onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
                                     ? { model.replyToSession(session, text: $0) } : nil,
                                 onJump: { model.jumpToSession(session) },
-                                onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil
+                                onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil,
+                                onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
                             )
                         }
                     }
@@ -726,7 +728,8 @@ struct IslandPanelView: View {
                         onReply: TerminalTextSender.canReply(to: session, enabled: model.completionReplyEnabled)
                             ? { model.replyToSession(session, text: $0) } : nil,
                         onJump: { model.jumpToSession(session) },
-                        onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil
+                        onDismiss: session.isRemote ? { model.dismissSession(session.id) } : nil,
+                        onDismissInterruption: { model.dismissInterruptedActionNotice(for: session.id) }
                     )
                 }
             }
@@ -1288,6 +1291,7 @@ private struct IslandSessionRow: View {
     var onReply: ((String) -> Void)?
     let onJump: () -> Void
     var onDismiss: (() -> Void)?
+    var onDismissInterruption: (() -> Void)?
 
     @State private var isHighlighted = false
     @State private var detailOverride: Bool?
@@ -1327,6 +1331,10 @@ private struct IslandSessionRow: View {
 
             if showsDetail {
                 rowAuxiliaryDetails(presence: presence)
+
+                if let interruptionNotice = session.interruptedActionNotice {
+                    interruptedNoticeBanner(interruptionNotice)
+                }
 
                 if shouldShowEmbeddedDetailBody {
                     embeddedDetailBody
@@ -1561,6 +1569,41 @@ private struct IslandSessionRow: View {
         .padding(.leading, detailLeadingInset)
         .padding(.trailing, sideInset)
         .padding(.bottom, 10)
+    }
+
+    @ViewBuilder
+    private func interruptedNoticeBanner(_ message: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(.orange)
+
+            Text(lang.t("approval.interruptedNotice"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(V6Palette.paper.opacity(0.84))
+                .lineLimit(2)
+
+            Spacer(minLength: 4)
+
+            if let onDismissInterruption {
+                Button(lang.t("setup.hookWatcher.dismiss")) {
+                    onDismissInterruption()
+                }
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.orange.opacity(0.9))
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(.orange.opacity(0.28), lineWidth: 0.75)
+        )
+        .padding(.leading, detailLeadingInset)
+        .padding(.trailing, sideInset)
+        .padding(.bottom, 8)
     }
 
     private var agentBadge: some View {

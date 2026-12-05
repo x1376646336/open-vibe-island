@@ -159,6 +159,42 @@ enum IslandCompletedStaleThreshold: String, CaseIterable, Identifiable, Sendable
     }
 }
 
+enum IdleSessionCleanupInterval: String, CaseIterable, Identifiable, Sendable {
+    case thirtyMinutes = "30m"
+    case oneHour = "1h"
+    case twoHours = "2h"
+    case fourHours = "4h"
+    case eightHours = "8h"
+    case twentyFourHours = "24h"
+    case never = "never"
+
+    var id: String { rawValue }
+
+    var seconds: TimeInterval? {
+        switch self {
+        case .thirtyMinutes:   30 * 60
+        case .oneHour:         60 * 60
+        case .twoHours:        2 * 60 * 60
+        case .fourHours:       4 * 60 * 60
+        case .eightHours:      8 * 60 * 60
+        case .twentyFourHours: 24 * 60 * 60
+        case .never:           nil
+        }
+    }
+
+    var localizationKey: String {
+        switch self {
+        case .thirtyMinutes:   "settings.idleTimeout.30m"
+        case .oneHour:         "settings.idleTimeout.1h"
+        case .twoHours:        "settings.idleTimeout.2h"
+        case .fourHours:       "settings.idleTimeout.4h"
+        case .eightHours:      "settings.idleTimeout.8h"
+        case .twentyFourHours: "settings.idleTimeout.24h"
+        case .never:           "settings.idleTimeout.never"
+        }
+    }
+}
+
 struct IslandSessionSection: Identifiable {
     let id: String
     let title: String
