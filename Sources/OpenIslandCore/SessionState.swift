@@ -580,6 +580,28 @@ public struct SessionState: Equatable, Sendable {
         upsert(session)
     }
 
+    /// Returns `true` when a completed idle desktop/IDE/remote/detached session
+    /// qualifies for automatic cleanup at `cutoffDate`.
+    public static func isIdleExpiredCandidate(
+        _ session: AgentSession,
+        olderThan cutoffDate: Date
+    ) -> Bool {
+        guard !session.isDemoSession,
+              !session.isSessionEnded,
+              !session.phase.requiresAttention,
+              session.phase == .completed,
+              session.updatedAt < cutoffDate else {
+            return false
+        }
+
+        return session.isCodexAppSession
+            || session.isGrokAppSession
+            || session.tool == .antigravity
+            || session.tool == .cursor
+            || session.isRemote
+            || !session.isProcessAlive
+    }
+
     /// Expires completed idle desktop/IDE/remote/detached sessions older than `cutoffDate`
     /// while leaving waiting approvals/questions and active CLI processes untouched.
     @discardableResult
@@ -587,21 +609,7 @@ public struct SessionState: Equatable, Sendable {
         var expired: Set<String> = []
 
         for (id, var session) in sessionsByID {
-            guard !session.isDemoSession,
-                  !session.isSessionEnded,
-                  !session.phase.requiresAttention,
-                  session.phase == .completed,
-                  session.updatedAt < cutoffDate else {
-                continue
-            }
-
-            let isDesktopOrDetachedSession = session.isCodexAppSession
-                || session.isGrokAppSession
-                || session.tool == .antigravity
-                || session.tool == .cursor
-                || session.isRemote
-                || !session.isProcessAlive
-            guard isDesktopOrDetachedSession else {
+            guard Self.isIdleExpiredCandidate(session, olderThan: cutoffDate) else {
                 continue
             }
 

@@ -41,6 +41,10 @@ final class CodexAppServerCoordinator {
     @ObservationIgnored
     var sessionPhase: ((String) -> SessionPhase?)?
 
+    /// Returns `true` when an idle loaded thread should stay hidden due to idle cleanup.
+    @ObservationIgnored
+    var shouldSuppressIdleThread: ((_ threadID: String, _ updatedAt: Date) -> Bool)?
+
     private(set) var isConnected = false
 
     // MARK: - Public API
@@ -129,6 +133,11 @@ final class CodexAppServerCoordinator {
                 // rebuilds the AgentSession and would wipe richer state
                 // already accumulated from hooks or rediscovery.
                 if isSessionTracked?(thread.id) == true { continue }
+                let updatedAt = Self.resolvedTimestamp(for: thread)
+                if thread.status.type != .active,
+                   shouldSuppressIdleThread?(thread.id, updatedAt) == true {
+                    continue
+                }
                 emitSessionStarted(from: thread)
                 created += 1
             }
@@ -275,6 +284,16 @@ final class CodexAppServerCoordinator {
         ))
     }
 
+    private static func resolvedTimestamp(for thread: CodexThread) -> Date {
+        if thread.updatedAt > 1_000_000_000_000 {
+            return Date(timeIntervalSince1970: TimeInterval(thread.updatedAt) / 1000.0)
+        }
+        if thread.updatedAt > 1_000_000_000 {
+            return Date(timeIntervalSince1970: TimeInterval(thread.updatedAt))
+        }
+        return .now
+    }
+
     private func emitSessionStarted(from thread: CodexThread) {
         let workspaceName = URL(fileURLWithPath: thread.cwd).lastPathComponent
         let title = thread.name ?? workspaceName
@@ -286,6 +305,7 @@ final class CodexAppServerCoordinator {
         case .idle: phase = .completed
         case .notLoaded, .systemError: phase = .completed
         }
+        let timestamp = phase == .running ? Date.now : Self.resolvedTimestamp(for: thread)
 
         onEvent?(.sessionStarted(
             SessionStarted(
@@ -295,7 +315,7 @@ final class CodexAppServerCoordinator {
                 origin: .live,
                 initialPhase: phase,
                 summary: summary,
-                timestamp: .now,
+                timestamp: timestamp,
                 jumpTarget: JumpTarget(
                     terminalApp: "Codex.app",
                     workspaceName: workspaceName,

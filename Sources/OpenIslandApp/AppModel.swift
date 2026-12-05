@@ -376,6 +376,7 @@ final class AppModel {
         didSet {
             guard hasFinishedInit, idleSessionCleanupInterval != oldValue else { return }
             UserDefaults.standard.set(idleSessionCleanupInterval.rawValue, forKey: Self.idleSessionCleanupIntervalDefaultsKey)
+            discovery.clearExpiredIdleSessions()
             monitoring.expireConfiguredIdleSessions()
         }
     }
@@ -1264,6 +1265,9 @@ final class AppModel {
         codexAppServer.sessionPhase = { [weak self] id in
             self?.state.session(id: id)?.phase
         }
+        codexAppServer.shouldSuppressIdleThread = { [weak self] id, updatedAt in
+            self?.discovery.isIdleThreadSuppressed(id: id, updatedAt: updatedAt) ?? false
+        }
 
         monitoring.syntheticClaudeSessionPrefix = Self.syntheticClaudeSessionPrefix
         monitoring.stateAccessor = { [weak self] in self?.state ?? SessionState() }
@@ -1306,6 +1310,13 @@ final class AppModel {
         }
         monitoring.idleSessionCleanupIntervalProvider = { [weak self] in
             self?.idleSessionCleanupInterval.seconds
+        }
+        monitoring.onIdleSessionsExpired = { [weak self] expiredSessions in
+            self?.discovery.recordExpiredIdleSessions(expiredSessions)
+        }
+        discovery.idleSessionCleanupCutoffProvider = { [weak self] in
+            guard let seconds = self?.idleSessionCleanupInterval.seconds else { return nil }
+            return Date.now.addingTimeInterval(-seconds)
         }
         monitoring.onPeriodicMaintenanceTick = { [weak self] in
             guard let self else { return }

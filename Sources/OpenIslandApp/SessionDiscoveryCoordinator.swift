@@ -100,6 +100,12 @@ final class SessionDiscoveryCoordinator {
     private var isEmittingGrokDiscoveryNotifications = false
 
     @ObservationIgnored
+    var idleSessionCleanupCutoffProvider: (() -> Date?)?
+
+    @ObservationIgnored
+    private var expiredIdleUpdatedAtByID: [String: Date] = [:]
+
+    @ObservationIgnored
     private let coordinatorStartDate = Date.now
 
     @ObservationIgnored
@@ -195,55 +201,69 @@ final class SessionDiscoveryCoordinator {
         }
 
         // Restore persisted Codex sessions.
-        if !payload.codexRecords.isEmpty {
-            state = SessionState(sessions: payload.codexRecords.map(\.restorableSession))
-            onStatusMessage?("Restored \(payload.codexRecords.count) recent Codex session(s) from local cache.")
+        let restoredCodex = payload.codexRecords
+            .map(\.restorableSession)
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !restoredCodex.isEmpty {
+            state = SessionState(sessions: restoredCodex)
+            onStatusMessage?("Restored \(restoredCodex.count) recent Codex session(s) from local cache.")
         }
 
         // Restore persisted Claude sessions.
-        if !payload.claudeRecords.isEmpty {
-            let restoredSessions = payload.claudeRecords.map(\.restorableSession)
-            state = SessionState(sessions: mergeDiscoveredSessions(restoredSessions))
-            onStatusMessage?("Restored \(payload.claudeRecords.count) recent Claude session(s) from local registry.")
+        let restoredClaude = payload.claudeRecords
+            .map(\.restorableSession)
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !restoredClaude.isEmpty {
+            state = SessionState(sessions: mergeDiscoveredSessions(restoredClaude))
+            onStatusMessage?("Restored \(restoredClaude.count) recent Claude session(s) from local registry.")
         }
 
         // Restore persisted OpenCode sessions.
-        if !payload.openCodeRecords.isEmpty {
-            let restoredSessions = payload.openCodeRecords.map(\.restorableSession)
-            state = SessionState(sessions: mergeDiscoveredSessions(restoredSessions))
-            onStatusMessage?("Restored \(payload.openCodeRecords.count) recent OpenCode session(s) from local registry.")
+        let restoredOpenCode = payload.openCodeRecords
+            .map(\.restorableSession)
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !restoredOpenCode.isEmpty {
+            state = SessionState(sessions: mergeDiscoveredSessions(restoredOpenCode))
+            onStatusMessage?("Restored \(restoredOpenCode.count) recent OpenCode session(s) from local registry.")
         }
 
         // Restore persisted Cursor sessions.
-        if !payload.cursorRecords.isEmpty {
-            let restoredSessions = payload.cursorRecords.map(\.restorableSession)
-            state = SessionState(sessions: mergeDiscoveredSessions(restoredSessions))
-            onStatusMessage?("Restored \(payload.cursorRecords.count) recent Cursor session(s) from local registry.")
+        let restoredCursor = payload.cursorRecords
+            .map(\.restorableSession)
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !restoredCursor.isEmpty {
+            state = SessionState(sessions: mergeDiscoveredSessions(restoredCursor))
+            onStatusMessage?("Restored \(restoredCursor.count) recent Cursor session(s) from local registry.")
         }
 
-        if !payload.piRecords.isEmpty {
-            let restoredAt = Date.now
-            let restoredSessions = payload.piRecords.map {
-                $0.restorableSession(at: restoredAt)
-            }
-            state = SessionState(sessions: mergeDiscoveredSessions(restoredSessions))
-            onStatusMessage?("Restored \(payload.piRecords.count) recent Pi session(s) from local registry.")
+        let restoredAt = Date.now
+        let restoredPi = payload.piRecords
+            .map { $0.restorableSession(at: restoredAt) }
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !restoredPi.isEmpty {
+            state = SessionState(sessions: mergeDiscoveredSessions(restoredPi))
+            onStatusMessage?("Restored \(restoredPi.count) recent Pi session(s) from local registry.")
         }
 
         // Merge discovered Codex sessions.
-        if !payload.discoveredCodexRecords.isEmpty {
-            let mergedSessions = mergeDiscoveredSessions(payload.discoveredCodexRecords.map(\.session))
+        let discoveredCodex = payload.discoveredCodexRecords
+            .map(\.session)
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !discoveredCodex.isEmpty {
+            let mergedSessions = mergeDiscoveredSessions(discoveredCodex)
             state = SessionState(sessions: mergedSessions)
             scheduleCodexSessionPersistence()
-            onStatusMessage?("Discovered \(payload.discoveredCodexRecords.count) recent Codex session(s) from local rollouts.")
+            onStatusMessage?("Discovered \(discoveredCodex.count) recent Codex session(s) from local rollouts.")
         }
 
         // Merge discovered Claude sessions.
-        if !payload.discoveredClaudeSessions.isEmpty {
-            let mergedSessions = mergeDiscoveredSessions(payload.discoveredClaudeSessions)
+        let discoveredClaude = payload.discoveredClaudeSessions
+            .filter { !shouldSuppressIdleDiscoveredSession($0) }
+        if !discoveredClaude.isEmpty {
+            let mergedSessions = mergeDiscoveredSessions(discoveredClaude)
             state = SessionState(sessions: mergedSessions)
             scheduleClaudeSessionPersistence()
-            onStatusMessage?("Discovered \(payload.discoveredClaudeSessions.count) recent Claude session(s) from local transcripts.")
+            onStatusMessage?("Discovered \(discoveredClaude.count) recent Claude session(s) from local transcripts.")
         }
 
         // Merge discovered Grok.app sessions.
@@ -627,7 +647,53 @@ final class SessionDiscoveryCoordinator {
         }
     }
 
-    private func applyCodexAppRediscovery(_ records: [CodexTrackedSessionRecord]) {
+    func recordExpiredIdleSessions(_ sessions: [AgentSession]) {
+        for session in sessions {
+            if let existing = expiredIdleUpdatedAtByID[session.id], existing >= session.updatedAt {
+                continue
+            }
+            expiredIdleUpdatedAtByID[session.id] = session.updatedAt
+        }
+    }
+
+    func clearExpiredIdleSessions() {
+        expiredIdleUpdatedAtByID.removeAll()
+    }
+
+    func isIdleThreadSuppressed(id: String, updatedAt: Date) -> Bool {
+        guard let cutoff = idleSessionCleanupCutoffProvider?() else {
+            expiredIdleUpdatedAtByID.removeValue(forKey: id)
+            return false
+        }
+        if updatedAt < cutoff {
+            return true
+        }
+        if let expiredAt = expiredIdleUpdatedAtByID[id], updatedAt <= expiredAt {
+            return true
+        }
+        expiredIdleUpdatedAtByID.removeValue(forKey: id)
+        return false
+    }
+
+    func shouldSuppressIdleDiscoveredSession(_ session: AgentSession) -> Bool {
+        guard let cutoff = idleSessionCleanupCutoffProvider?() else {
+            expiredIdleUpdatedAtByID.removeValue(forKey: session.id)
+            return false
+        }
+        if SessionState.isIdleExpiredCandidate(session, olderThan: cutoff) {
+            return true
+        }
+        if !session.phase.requiresAttention,
+           session.phase == .completed,
+           let expiredAt = expiredIdleUpdatedAtByID[session.id],
+           session.updatedAt <= expiredAt {
+            return true
+        }
+        expiredIdleUpdatedAtByID.removeValue(forKey: session.id)
+        return false
+    }
+
+    func applyCodexAppRediscovery(_ records: [CodexTrackedSessionRecord]) {
         let existingCodexSessions = state.sessions.filter { $0.tool == .codex }
         let existingByID = Dictionary(uniqueKeysWithValues: existingCodexSessions.map { ($0.id, $0) })
         let existingIDs = Set(existingByID.keys)
@@ -637,13 +703,14 @@ final class SessionDiscoveryCoordinator {
         )
         guard !recordsToMerge.isEmpty else { return }
 
-        let discoveredSessions = recordsToMerge.map { record -> AgentSession in
+        let discoveredSessions = recordsToMerge.compactMap { record -> AgentSession? in
             var session = record.session
             if session.isCodexAppSession {
                 session.isProcessAlive = true
             }
-            return session
+            return shouldSuppressIdleDiscoveredSession(session) ? nil : session
         }
+        guard !discoveredSessions.isEmpty else { return }
 
         // Emit `.sessionCompleted` before merging when a live tracked Codex session
         // finishes on disk so `mergeDiscoveredSessions` doesn't flip `phase` silently
@@ -664,11 +731,14 @@ final class SessionDiscoveryCoordinator {
         }
 
         let merged = mergeDiscoveredSessions(discoveredSessions)
+        guard !sessionsHaveSameContent(merged, state.sessions) else {
+            return
+        }
         state = SessionState(sessions: merged)
         refreshCodexRolloutTracking()
         scheduleCodexSessionPersistence()
-        let newCount = recordsToMerge.count { !existingIDs.contains($0.sessionID) }
-        let upgradedCount = recordsToMerge.count - newCount
+        let newCount = discoveredSessions.count { !existingIDs.contains($0.id) }
+        let upgradedCount = discoveredSessions.count - newCount
         if newCount > 0 {
             onStatusMessage?("Discovered \(newCount) new Codex session(s) via rollout re-scan.")
         } else if upgradedCount > 0 {
@@ -767,10 +837,15 @@ final class SessionDiscoveryCoordinator {
             return
         }
 
+        let activeDiscovered = discoveredSessions.filter { !shouldSuppressIdleDiscoveredSession($0) }
+        guard !activeDiscovered.isEmpty else {
+            return
+        }
+
         let existingByID = Dictionary(uniqueKeysWithValues: state.sessions.map { ($0.id, $0) })
         // Emit `.sessionCompleted` before merging when a live tracked Antigravity session
         // settles via transcript discovery so notifications still fire if `Stop` did not arrive first.
-        for discovered in discoveredSessions where discovered.phase == .completed {
+        for discovered in activeDiscovered where discovered.phase == .completed {
             guard discovered.antigravityMetadata?.parentConversationID == nil else {
                 continue
             }
@@ -805,13 +880,13 @@ final class SessionDiscoveryCoordinator {
             )
         }
 
-        let merged = mergeDiscoveredSessions(discoveredSessions)
+        let merged = mergeDiscoveredSessions(activeDiscovered)
         guard !sessionsHaveSameContent(merged, state.sessions) else {
             return
         }
         let existingIDs = Set(state.sessions.map(\.id))
         state = SessionState(sessions: merged)
-        let discoveredNewCount = discoveredSessions.filter { !existingIDs.contains($0.id) }.count
+        let discoveredNewCount = activeDiscovered.filter { !existingIDs.contains($0.id) }.count
         if discoveredNewCount > 0 {
             onStatusMessage?("Discovered \(discoveredNewCount) recent Antigravity session(s).")
         }
@@ -1026,7 +1101,9 @@ final class SessionDiscoveryCoordinator {
             case let .notify(isAlreadyTracked):
                 sessionsToNotify.append((discovered, isAlreadyTracked))
             case .merge:
-                sessionsToMerge.append(discovered)
+                if !shouldSuppressIdleDiscoveredSession(discovered) {
+                    sessionsToMerge.append(discovered)
+                }
             }
         }
 

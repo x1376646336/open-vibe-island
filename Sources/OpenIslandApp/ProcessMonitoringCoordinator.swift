@@ -73,6 +73,10 @@ final class ProcessMonitoringCoordinator {
     @ObservationIgnored
     var idleSessionCleanupIntervalProvider: (() -> TimeInterval?)?
 
+    /// Invoked with sessions just expired by `expireConfiguredIdleSessions`.
+    @ObservationIgnored
+    var onIdleSessionsExpired: (([AgentSession]) -> Void)?
+
     @ObservationIgnored
     let activeAgentProcessDiscovery = ActiveAgentProcessDiscovery()
 
@@ -483,13 +487,15 @@ final class ProcessMonitoringCoordinator {
             return
         }
         var local = state
-        let expired = local.expireIdleSessions(
+        let expiredIDs = local.expireIdleSessions(
             olderThan: now.addingTimeInterval(-timeoutSeconds)
         )
-        guard !expired.isEmpty else { return }
+        guard !expiredIDs.isEmpty else { return }
 
+        let expiredSnapshots = expiredIDs.compactMap { state.session(id: $0) }
         _ = local.removeInvisibleSessions()
         state = local
+        onIdleSessionsExpired?(expiredSnapshots)
         onSessionsReconciled?()
         onPersistenceNeeded?()
     }
