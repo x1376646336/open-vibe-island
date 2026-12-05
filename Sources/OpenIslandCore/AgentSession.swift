@@ -186,10 +186,6 @@ public struct JumpTarget: Equatable, Codable, Sendable {
     /// to open the conversation directly rather than just activating the app.
     public var codexThreadID: String?
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(
         terminalApp: String,
         workspaceName: String,
@@ -227,10 +223,6 @@ public struct PermissionRequest: Equatable, Identifiable, Codable, Sendable {
     public var suggestedUpdates: [ClaudePermissionUpdate]
     public var requiresTerminalApproval: Bool
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(
         id: UUID = UUID(),
         title: String,
@@ -264,10 +256,6 @@ public struct QuestionOption: Equatable, Identifiable, Codable, Sendable {
     /// When true, the submitted answer is the user's typed text, not the label.
     public var allowsFreeform: Bool
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(
         id: UUID = UUID(),
         label: String,
@@ -286,10 +274,6 @@ public struct QuestionPromptItem: Equatable, Codable, Sendable {
     public var header: String
     public var options: [QuestionOption]
     public var multiSelect: Bool
-
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
 
     public init(
         question: String,
@@ -310,10 +294,6 @@ public struct QuestionPrompt: Equatable, Identifiable, Codable, Sendable {
     public var options: [String]
     public var questions: [QuestionPromptItem]
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(
         id: UUID = UUID(),
         title: String,
@@ -325,10 +305,6 @@ public struct QuestionPrompt: Equatable, Identifiable, Codable, Sendable {
         self.options = options
         self.questions = questions
     }
-
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
 
     public init(
         id: UUID = UUID(),
@@ -346,10 +322,6 @@ public struct QuestionAnswerAnnotation: Equatable, Codable, Sendable {
     public var preview: String?
     public var notes: String?
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(preview: String? = nil, notes: String? = nil) {
         self.preview = preview
         self.notes = notes
@@ -361,10 +333,6 @@ public struct QuestionPromptResponse: Equatable, Codable, Sendable {
     public var answers: [String: String]
     public var annotations: [String: QuestionAnswerAnnotation]
 
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
-
     public init(
         rawAnswer: String? = nil,
         answers: [String: String] = [:],
@@ -374,10 +342,6 @@ public struct QuestionPromptResponse: Equatable, Codable, Sendable {
         self.answers = answers
         self.annotations = annotations
     }
-
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
 
     public init(answer: String) {
         self.init(rawAnswer: answer)
@@ -566,10 +530,6 @@ public struct AgentSession: Equatable, Identifiable, Codable, Sendable {
         case grokMetadata
         case interruptedActionNotice
     }
-
-    /// Set when a pending approval or question disappears due to an unexpected hook
-    /// disconnect or interrupt while awaiting user action. Cleared on dismiss or next turn.
-    public var interruptedActionNotice: String? = nil
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
