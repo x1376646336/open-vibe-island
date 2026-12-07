@@ -1531,12 +1531,16 @@ private struct IslandSessionRow: View {
                 Text(session.spotlightAgeBadge)
                     .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                     .foregroundStyle(summaryAgeColor(for: presence))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: 30, alignment: .trailing)
                 detailToggleButton(isOpen: showsDetail)
                 if let onDismiss {
                     DismissButton(action: onDismiss)
                 }
             }
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
         .padding(.leading, rowLeadingInset)
         .padding(.trailing, sideInset)
@@ -1601,7 +1605,9 @@ private struct IslandSessionRow: View {
                 Text(label)
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
                     .foregroundStyle(V6Palette.paper.opacity(0.84))
+                    .lineLimit(1)
             }
+            .fixedSize(horizontal: true, vertical: true)
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
             .background(IslandDesignPalette.Status.completed.opacity(0.12), in: Capsule())
@@ -1611,6 +1617,7 @@ private struct IslandSessionRow: View {
             )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: true)
         .help(lang.t("ports.openTooltip", firstPort.port, firstPort.processName))
     }
 
@@ -1677,9 +1684,11 @@ private struct IslandSessionRow: View {
                     .font(.system(size: 8.5, weight: .semibold))
                 Text("\(totalSubagentCount)")
                     .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
                 Image(systemName: isSubagentsExpanded ? "chevron.up" : "chevron.down")
                     .font(.system(size: 7.5, weight: .semibold))
             }
+            .fixedSize(horizontal: true, vertical: true)
             .foregroundStyle(accent.opacity(hasRunningSubagent ? 0.92 : 0.62))
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
@@ -1691,6 +1700,7 @@ private struct IslandSessionRow: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: true)
         .help(lang.t("subagents.title", totalSubagentCount))
     }
 

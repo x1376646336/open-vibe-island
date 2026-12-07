@@ -353,4 +353,58 @@ struct GrokDesktopSessionTrackingTests {
         #expect(targetAfterAppend.initialOffset == updatedByteCount)
         #expect(updatedByteCount > initialByteCount)
     }
+
+    @Test
+    func discoveryIgnoresSummaryOnlyTimestampRefreshOnStaleSessions() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("grok-desktop-stale-summary-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let now = Date.now
+        let fiveDaysAgo = now.addingTimeInterval(-5 * 86_400)
+        let twoHoursAgo = now.addingTimeInterval(-7_200)
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+
+        let workspaceDir = root
+            .appendingPathComponent("agent-home/sessions/%2Ftmp%2Fstale-demo", isDirectory: true)
+        let veryOldDir = workspaceDir.appendingPathComponent("sess-very-old", isDirectory: true)
+        let recentDir = workspaceDir.appendingPathComponent("sess-two-hours-ago", isDirectory: true)
+        try fm.createDirectory(at: veryOldDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: recentDir, withIntermediateDirectories: true)
+
+        func writeStaleTouchSession(dir: URL, id: String, eventDate: Date, summaryTouchDate: Date) throws {
+            let summaryDict: [String: Any] = [
+                "info": ["id": id, "cwd": "/tmp/stale-demo"],
+                "generated_title": "Session \(id)",
+                "current_model_id": "grok-4.7",
+                "created_at": iso.string(from: eventDate),
+                "updated_at": iso.string(from: summaryTouchDate),
+                "last_active_at": iso.string(from: summaryTouchDate),
+                "last_turn_summary": "Summary \(id)",
+            ]
+            let summaryURL = dir.appendingPathComponent("summary.json")
+            try JSONSerialization.data(withJSONObject: summaryDict).write(to: summaryURL)
+            try fm.setAttributes([.modificationDate: summaryTouchDate], ofItemAtPath: summaryURL.path)
+
+            let eventsURL = dir.appendingPathComponent("events.jsonl")
+            let events = [
+                #"{"ts":"\#(iso.string(from: eventDate.addingTimeInterval(-10)))","type":"turn_started","session_id":"\#(id)"}"#,
+                #"{"ts":"\#(iso.string(from: eventDate))","type":"turn_ended","outcome":"completed"}"#,
+            ]
+            try (events.joined(separator: "\n") + "\n").write(to: eventsURL, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.modificationDate: eventDate], ofItemAtPath: eventsURL.path)
+        }
+
+        try writeStaleTouchSession(dir: veryOldDir, id: "sess-very-old", eventDate: fiveDaysAgo, summaryTouchDate: now)
+        try writeStaleTouchSession(dir: recentDir, id: "sess-two-hours-ago", eventDate: twoHoursAgo, summaryTouchDate: now)
+
+        let discovery = GrokDesktopDiscovery(applicationSupportRootURL: root)
+        let result = discovery.discoverRecentSessions(within: 86_400, orphanRunningStaleThreshold: 1_800, now: now)
+
+        #expect(result.sessions.count == 1)
+        let kept = try #require(result.sessions.first)
+        #expect(kept.id == "sess-two-hours-ago")
+        #expect(abs(kept.updatedAt.timeIntervalSince(twoHoursAgo)) < 1.0)
+    }
 }

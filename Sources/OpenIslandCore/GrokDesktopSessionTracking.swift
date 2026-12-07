@@ -491,9 +491,17 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                 }
 
                 let summaryMtime = modificationDate(of: summaryURL)
-                let eventsMtime = modificationDate(of: eventsURL)
-                let latestFileDate = max(summaryMtime ?? .distantPast, eventsMtime ?? .distantPast)
-                guard latestFileDate >= cutoffDate else {
+                let eventsMeta = fileMetadata(of: eventsURL)
+                let eventsMtime = eventsMeta.mtime
+                let eventsSize = eventsMeta.size
+                // Grok.app maintenance sweeps rewrite `summary.json` (and its
+                // `updated_at` / `last_active_at` fields) for weeks-old chats
+                // without appending to `events.jsonl`. Ignore summary-only touches
+                // once a session has recorded events.
+                let activityFileDate: Date = eventsSize > 0
+                    ? (eventsMtime ?? summaryMtime ?? .distantPast)
+                    : max(summaryMtime ?? .distantPast, eventsMtime ?? .distantPast)
+                guard activityFileDate >= cutoffDate else {
                     continue
                 }
 
@@ -530,14 +538,6 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                     continue
                 }
 
-                let updatedAt = max(
-                    summary.lastActiveAt ?? summary.updatedAt ?? .distantPast,
-                    latestFileDate
-                )
-                guard updatedAt >= cutoffDate else {
-                    continue
-                }
-
                 let indexEntry = indexData.entriesBySessionID[sessionID]
                 let eventsTail = Self.readTailLinesWithFileSize(at: eventsURL, maxBytes: 128 * 1_024)
                 var snapshot = GrokDesktopEventReducer.snapshot(for: eventsTail.lines)
@@ -545,7 +545,21 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
                     snapshot.model = summary.currentModelID
                 }
 
-                let effectiveUpdatedAt = max(updatedAt, snapshot.lastActivityAt ?? .distantPast)
+                let effectiveUpdatedAt: Date = {
+                    if let eventActivityAt = snapshot.lastActivityAt {
+                        return eventActivityAt
+                    }
+                    if eventsSize > 0, let eventsMtime {
+                        return eventsMtime
+                    }
+                    return max(
+                        summary.lastActiveAt ?? summary.updatedAt ?? .distantPast,
+                        activityFileDate
+                    )
+                }()
+                guard effectiveUpdatedAt >= cutoffDate else {
+                    continue
+                }
                 if snapshot.effectivePhase != .completed,
                    now.timeIntervalSince(effectiveUpdatedAt) > orphanRunningStaleThreshold {
                     snapshot.phase = .completed
@@ -762,7 +776,13 @@ public final class GrokDesktopDiscovery: @unchecked Sendable {
     }
 
     private func modificationDate(of url: URL) -> Date? {
-        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        fileMetadata(of: url).mtime
+    }
+
+    private func fileMetadata(of url: URL) -> (mtime: Date?, size: UInt64) {
+        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+        let size = UInt64(max(0, values?.fileSize ?? 0))
+        return (values?.contentModificationDate, size)
     }
 
     private static func readSummary(at url: URL) -> SummaryRecord? {
