@@ -73,6 +73,7 @@ public final class BridgeServer: @unchecked Sendable {
 
     private let socketURL: URL
     private let antigravityApprovalReminderDelays: AntigravityApprovalReminderDelays
+    private let antigravityExecutionPolicyProvider: @Sendable (String) -> AntigravityExecutionPolicy
     private let queue = DispatchQueue(label: "app.openisland.bridge.server")
     private let queueKey = DispatchSpecificKey<Void>()
 
@@ -101,10 +102,14 @@ public final class BridgeServer: @unchecked Sendable {
 
     public init(
         socketURL: URL = BridgeSocketLocation.defaultURL,
-        antigravityApprovalReminderDelays: AntigravityApprovalReminderDelays = .default
+        antigravityApprovalReminderDelays: AntigravityApprovalReminderDelays = .default,
+        antigravityExecutionPolicyProvider: @escaping @Sendable (String) -> AntigravityExecutionPolicy = { workingDirectory in
+            AntigravityExecutionPolicyReader.policy(forWorkingDirectory: workingDirectory)
+        }
     ) {
         self.socketURL = socketURL
         self.antigravityApprovalReminderDelays = antigravityApprovalReminderDelays
+        self.antigravityExecutionPolicyProvider = antigravityExecutionPolicyProvider
         queue.setSpecific(key: queueKey, value: ())
     }
 
@@ -2270,7 +2275,11 @@ public final class BridgeServer: @unchecked Sendable {
                     )
                 )
             )
-            if let reminder = payload.preToolUseReminderSpec(delays: antigravityApprovalReminderDelays) {
+            let executionPolicy = antigravityExecutionPolicyProvider(payload.effectiveWorkspacePath)
+            if let reminder = payload.preToolUseReminderSpec(
+                delays: antigravityApprovalReminderDelays,
+                policy: executionPolicy
+            ) {
                 scheduleAntigravityToolReminder(for: payload.sessionID, reminder: reminder)
             }
             send(.response(.acknowledged), to: clientID)

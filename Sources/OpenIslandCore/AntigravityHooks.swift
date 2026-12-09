@@ -479,6 +479,158 @@ public enum AntigravityTranscriptReader {
     }
 }
 
+/// Resolved Antigravity execution and permission policy for a workspace.
+/// Used to suppress false host-confirmation reminders when Turbo / Eager
+/// auto-execution runs tools without prompting.
+public struct AntigravityExecutionPolicy: Equatable, Sendable {
+    public var autoExecuteCommands: Bool
+    public var allowNonWorkspaceFiles: Bool
+    public var isTurboPreset: Bool
+
+    public init(
+        autoExecuteCommands: Bool = false,
+        allowNonWorkspaceFiles: Bool = false,
+        isTurboPreset: Bool = false
+    ) {
+        self.autoExecuteCommands = autoExecuteCommands
+        self.allowNonWorkspaceFiles = allowNonWorkspaceFiles
+        self.isTurboPreset = isTurboPreset
+    }
+}
+
+public enum AntigravityExecutionPolicyReader {
+    public static var defaultConfigDirectoryURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".gemini/config", isDirectory: true)
+    }
+
+    public static func policy(
+        forWorkingDirectory workingDirectory: String,
+        configDirectoryURL: URL = AntigravityExecutionPolicyReader.defaultConfigDirectoryURL,
+        fileManager: FileManager = .default
+    ) -> AntigravityExecutionPolicy {
+        let globalSettings = readUserSettings(at: configDirectoryURL.appendingPathComponent("config.json"))
+        let projectSettings = readProjectSettings(
+            forWorkingDirectory: workingDirectory,
+            projectsDirectoryURL: configDirectoryURL.appendingPathComponent("projects", isDirectory: true),
+            fileManager: fileManager
+        )
+        let merged = globalSettings.merging(projectSettings) { _, projectValue in projectValue }
+        return resolvePolicy(from: merged)
+    }
+
+    static func resolvePolicy(from settings: [String: Any]) -> AntigravityExecutionPolicy {
+        let preset = (settings["permissionPreset"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let isTurboPreset = preset?.contains("TURBO") == true
+
+        let autoExecRaw = (settings["autoExecutionPolicy"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let autoExecuteCommands: Bool = {
+            guard let autoExecRaw, !autoExecRaw.isEmpty else {
+                return isTurboPreset
+            }
+            if autoExecRaw.contains("EAGER")
+                || autoExecRaw.contains("ALWAYS_PROCEED")
+                || autoExecRaw.contains("AUTO_PROCEED")
+                || autoExecRaw == "ALWAYS" {
+                return true
+            }
+            if autoExecRaw.contains("OFF")
+                || autoExecRaw.contains("REVIEW")
+                || autoExecRaw.contains("STRICT")
+                || autoExecRaw.contains("ASK")
+                || autoExecRaw.contains("SANDBOX") {
+                return false
+            }
+            return isTurboPreset
+        }()
+
+        let nonWorkspaceRaw = (settings["nonWorkspaceFileAccessPolicy"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+        let allowNonWorkspaceFiles: Bool = {
+            guard let nonWorkspaceRaw, !nonWorkspaceRaw.isEmpty else {
+                return isTurboPreset
+            }
+            if nonWorkspaceRaw == "ALLOW" || nonWorkspaceRaw.hasSuffix("_ALLOW") {
+                return true
+            }
+            if nonWorkspaceRaw.contains("ASK") || nonWorkspaceRaw.contains("DENY") {
+                return false
+            }
+            return isTurboPreset
+        }()
+
+        return AntigravityExecutionPolicy(
+            autoExecuteCommands: autoExecuteCommands,
+            allowNonWorkspaceFiles: allowNonWorkspaceFiles,
+            isTurboPreset: isTurboPreset
+        )
+    }
+
+    private static func readUserSettings(at url: URL) -> [String: Any] {
+        guard let data = try? Data(contentsOf: url),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let userSettings = root["userSettings"] as? [String: Any] else {
+            return [:]
+        }
+        return userSettings
+    }
+
+    private static func readProjectSettings(
+        forWorkingDirectory workingDirectory: String,
+        projectsDirectoryURL: URL,
+        fileManager: FileManager
+    ) -> [String: Any] {
+        let trimmedDir = workingDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedDir.isEmpty,
+              let files = try? fileManager.contentsOfDirectory(
+                  at: projectsDirectoryURL,
+                  includingPropertiesForKeys: nil,
+                  options: [.skipsHiddenFiles]
+              ) else {
+            return [:]
+        }
+
+        let normalizedWorkspace = URL(fileURLWithPath: trimmedDir).standardizedFileURL.path
+        var bestMatchLength = -1
+        var bestSettings: [String: Any] = [:]
+
+        for fileURL in files where fileURL.pathExtension.lowercased() == "json" {
+            guard let data = try? Data(contentsOf: fileURL),
+                  let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let projectResources = root["projectResources"] as? [String: Any],
+                  let resources = projectResources["resources"] as? [[String: Any]],
+                  let settings = root["settings"] as? [String: Any],
+                  !settings.isEmpty else {
+                continue
+            }
+
+            for resource in resources {
+                let uriString = (resource["folderUri"] as? String)
+                    ?? ((resource["gitFolder"] as? [String: Any])?["folderUri"] as? String)
+                guard let uriString,
+                      let folderURL = URL(string: uriString),
+                      folderURL.isFileURL else {
+                    continue
+                }
+                let projectPath = folderURL.standardizedFileURL.path
+                let matches = normalizedWorkspace == projectPath
+                    || normalizedWorkspace.hasPrefix(projectPath + "/")
+                if matches, projectPath.count > bestMatchLength {
+                    bestMatchLength = projectPath.count
+                    bestSettings = settings
+                }
+            }
+        }
+
+        return bestSettings
+    }
+}
+
 /// Delays before surfacing non-blocking host-confirmation reminders for
 /// Antigravity `PreToolUse` calls when `PostToolUse` has not arrived yet.
 public struct AntigravityApprovalReminderDelays: Equatable, Sendable {
@@ -614,7 +766,8 @@ public extension AntigravityHookPayload {
     }
 
     internal func preToolUseReminderSpec(
-        delays: AntigravityApprovalReminderDelays = .default
+        delays: AntigravityApprovalReminderDelays = .default,
+        policy: AntigravityExecutionPolicy = AntigravityExecutionPolicy()
     ) -> AntigravityApprovalReminderSpec? {
         guard hookEventName == .preToolUse,
               let rawToolName = toolCall?.name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -642,6 +795,9 @@ public extension AntigravityHookPayload {
         }
 
         if normalizedTool == "run_command" {
+            guard !policy.isTurboPreset && !policy.autoExecuteCommands else {
+                return nil
+            }
             let isBypassSandbox = boolArgValue(forKey: "BypassSandbox") == true
             let delay = isBypassSandbox ? delays.bypassSandboxCommand : delays.generalGatedTool
             let summary = toolInputPreview.map { "Antigravity needs confirmation to run: \($0)" }
@@ -660,10 +816,24 @@ public extension AntigravityHookPayload {
             )
         }
 
-        let isPotentiallyGatedTool = Self.gatedAntigravityToolNames.contains(normalizedTool)
-            || normalizedTool.hasPrefix("mcp_")
+        if Self.readFileToolNames.contains(normalizedTool) {
+            guard !policy.isTurboPreset && !policy.allowNonWorkspaceFiles else {
+                return nil
+            }
+            if isTargetPathInsideWorkspace() {
+                return nil
+            }
+        } else if Self.writeFileToolNames.contains(normalizedTool) {
+            guard !policy.isTurboPreset && !policy.allowNonWorkspaceFiles else {
+                return nil
+            }
+        } else if normalizedTool.hasPrefix("mcp_")
             || normalizedTool.hasPrefix("browser_")
-        guard isPotentiallyGatedTool else {
+            || normalizedTool == "open_browser_url" {
+            guard !policy.isTurboPreset else {
+                return nil
+            }
+        } else {
             return nil
         }
 
@@ -908,17 +1078,35 @@ public extension AntigravityHookPayload {
         return regex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
     }
 
-    private static let gatedAntigravityToolNames: Set<String> = [
+    private static let readFileToolNames: Set<String> = [
+        "read_file",
+        "view_file",
+    ]
+
+    private static let writeFileToolNames: Set<String> = [
         "write_file",
         "write_to_file",
         "edit_file",
         "replace_file_content",
         "multi_replace_file_content",
-        "read_file",
-        "view_file",
-        "open_browser_url",
-        "browser_subagent",
     ]
+
+    private func isTargetPathInsideWorkspace() -> Bool {
+        let workspace = effectiveWorkspacePath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !workspace.isEmpty,
+              case let .object(obj) = toolCall?.args else {
+            return false
+        }
+
+        let candidateKeys = ["Path", "TargetFile", "ScriptPath", "path", "file_path"]
+        guard let rawPath = candidateKeys.compactMap({ unwrappedArgString(obj[$0]) }).first(where: { !$0.isEmpty }) else {
+            return false
+        }
+
+        let normalizedWorkspace = URL(fileURLWithPath: workspace).standardizedFileURL.path
+        let normalizedTarget = URL(fileURLWithPath: rawPath, relativeTo: URL(fileURLWithPath: normalizedWorkspace, isDirectory: true)).standardizedFileURL.path
+        return normalizedTarget == normalizedWorkspace || normalizedTarget.hasPrefix(normalizedWorkspace + "/")
+    }
 
     private func boolArgValue(forKey key: String) -> Bool? {
         guard case let .object(obj) = toolCall?.args,

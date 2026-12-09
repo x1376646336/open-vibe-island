@@ -492,7 +492,8 @@ struct AntigravityHooksTests {
         )
         let server = BridgeServer(
             socketURL: socketURL,
-            antigravityApprovalReminderDelays: delays
+            antigravityApprovalReminderDelays: delays,
+            antigravityExecutionPolicyProvider: { _ in AntigravityExecutionPolicy() }
         )
         try server.start()
         defer { server.stop() }
@@ -612,5 +613,174 @@ struct AntigravityHooksTests {
         let completed = try #require(server.sessionStateSnapshotForTests().session(id: "ag-reminder"))
         #expect(completed.phase == .completed)
         #expect(completed.permissionRequest == nil)
+    }
+
+    @Test
+    func turboAndEagerPoliciesSuppressToolRemindersWhileKeepingAskQuestion() throws {
+        let fm = FileManager.default
+        let configDir = fm.temporaryDirectory.appendingPathComponent("ag-policy-\(UUID().uuidString)", isDirectory: true)
+        let projectsDir = configDir.appendingPathComponent("projects", isDirectory: true)
+        try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: configDir) }
+
+        let globalConfig = """
+        {
+          "userSettings": {
+            "permissionPreset": "AGENT_PERMISSION_PRESET_TURBO",
+            "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER",
+            "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ALLOW"
+          }
+        }
+        """
+        try globalConfig.write(to: configDir.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+
+        let overrideProject = """
+        {
+          "id": "p1",
+          "name": "review-repo",
+          "projectResources": {
+            "resources": [
+              { "folderUri": "file:///tmp/review-repo" }
+            ]
+          },
+          "settings": {
+            "permissionPreset": "AGENT_PERMISSION_PRESET_REVIEW",
+            "autoExecutionPolicy": "CASCADE_COMMANDS_AUTO_EXECUTION_REQUEST_REVIEW",
+            "nonWorkspaceFileAccessPolicy": "AGENT_SETTING_POLICY_ASK"
+          }
+        }
+        """
+        try overrideProject.write(to: projectsDir.appendingPathComponent("p1.json"), atomically: true, encoding: .utf8)
+
+        let turboPolicy = AntigravityExecutionPolicyReader.policy(
+            forWorkingDirectory: "/tmp/turbo-repo",
+            configDirectoryURL: configDir
+        )
+        #expect(turboPolicy.isTurboPreset == true)
+        #expect(turboPolicy.autoExecuteCommands == true)
+        #expect(turboPolicy.allowNonWorkspaceFiles == true)
+
+        let reviewPolicy = AntigravityExecutionPolicyReader.policy(
+            forWorkingDirectory: "/tmp/review-repo/sub",
+            configDirectoryURL: configDir
+        )
+        #expect(reviewPolicy.isTurboPreset == false)
+        #expect(reviewPolicy.autoExecuteCommands == false)
+        #expect(reviewPolicy.allowNonWorkspaceFiles == false)
+
+        let bypassCmd = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-policy-cmd",
+            cwd: "/tmp/turbo-repo",
+            toolCall: AntigravityToolCall(
+                id: "c1",
+                name: "run_command",
+                args: .object([
+                    "CommandLine": .string("swift build"),
+                    "BypassSandbox": .boolean(true),
+                ])
+            )
+        )
+        #expect(bypassCmd.preToolUseReminderSpec(policy: turboPolicy) == nil)
+        #expect(bypassCmd.preToolUseReminderSpec(policy: reviewPolicy) != nil)
+
+        let workspaceRead = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-policy-read",
+            cwd: "/tmp/review-repo",
+            toolCall: AntigravityToolCall(
+                id: "r1",
+                name: "read_file",
+                args: .object(["Path": .string("/tmp/review-repo/Package.swift")])
+            )
+        )
+        #expect(workspaceRead.preToolUseReminderSpec(policy: reviewPolicy) == nil)
+
+        let externalRead = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-policy-ext",
+            cwd: "/tmp/review-repo",
+            toolCall: AntigravityToolCall(
+                id: "r2",
+                name: "read_file",
+                args: .object(["Path": .string("/etc/hosts")])
+            )
+        )
+        #expect(externalRead.preToolUseReminderSpec(policy: reviewPolicy) != nil)
+        #expect(externalRead.preToolUseReminderSpec(policy: turboPolicy) == nil)
+
+        let askPayload = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-policy-ask",
+            cwd: "/tmp/turbo-repo",
+            toolCall: AntigravityToolCall(id: "q1", name: "ask_question")
+        )
+        #expect(askPayload.preToolUseReminderSpec(policy: turboPolicy) != nil)
+    }
+
+    @Test
+    func bridgeServerSuppressesRunCommandReminderUnderTurboPolicy() async throws {
+        let socketURL = BridgeSocketLocation.uniqueTestURL()
+        let delays = AntigravityApprovalReminderDelays(
+            immediateQuestion: 0,
+            bypassSandboxCommand: 0.04,
+            generalGatedTool: 0.04
+        )
+        let server = BridgeServer(
+            socketURL: socketURL,
+            antigravityApprovalReminderDelays: delays,
+            antigravityExecutionPolicyProvider: { _ in
+                AntigravityExecutionPolicy(
+                    autoExecuteCommands: true,
+                    allowNonWorkspaceFiles: true,
+                    isTurboPreset: true
+                )
+            }
+        )
+        try server.start()
+        defer { server.stop() }
+
+        let client = BridgeCommandClient(socketURL: socketURL)
+        let start = AntigravityHookPayload(
+            hookEventName: .sessionStart,
+            conversationId: "ag-turbo",
+            cwd: "/tmp/repo",
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(start)) == .acknowledged)
+
+        let slowBypassCmd = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-turbo",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(
+                id: "c1",
+                name: "run_command",
+                args: .object([
+                    "CommandLine": .string("swift test"),
+                    "BypassSandbox": .boolean(true),
+                ])
+            ),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(slowBypassCmd)) == .acknowledged)
+        try await Task.sleep(for: .milliseconds(90))
+
+        let sessionAfterWait = try #require(server.sessionStateSnapshotForTests().session(id: "ag-turbo"))
+        #expect(sessionAfterWait.phase == .running)
+        #expect(sessionAfterWait.permissionRequest == nil)
+
+        let askPre = AntigravityHookPayload(
+            hookEventName: .preToolUse,
+            conversationId: "ag-turbo",
+            cwd: "/tmp/repo",
+            toolCall: AntigravityToolCall(id: "q1", name: "ask_question"),
+            terminalApp: "Antigravity"
+        )
+        #expect(try client.send(.processAntigravityHook(askPre)) == .acknowledged)
+
+        let waitingAsk = try #require(server.sessionStateSnapshotForTests().session(id: "ag-turbo"))
+        #expect(waitingAsk.phase == .waitingForApproval)
+        #expect(waitingAsk.permissionRequest?.toolName == "ask_question")
     }
 }
